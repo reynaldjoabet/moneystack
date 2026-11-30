@@ -13,7 +13,7 @@ object Dependencies {
     val munitCE        = "2.2.1"
     val testcontainers = "2.0.5"
     val flyway         = "13.13.0"
-    val postgresJdbc   = "42.7.14"
+    val postgresJdbc   = "42.7.15"
     val ciris          = "3.15.2"
     val jwt            = "12.0.0"
     val otel4s         = "1.2.0"
