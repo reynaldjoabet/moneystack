@@ -139,6 +139,82 @@ class AuthIntegrationSuite extends moneystack.testkit.PostgresSuite[HttpApp[IO]]
       signup().flatMap(t => assertIO(call(Method.GET, uri"/budget/wallets", token = Some(t._1)).map(_._1), Status.Ok))
   }
 
+  test("budget trash, import history, tag targets, rule actions and budget detail answer over HTTP") {
+    signup().flatMap { (token, _) =>
+      val t = Some(token)
+      for {
+        (_, wallet) <- call(
+          Method.POST,
+          uri"/budget/wallets",
+          t,
+          Some(Json.obj("name" -> "Main".asJson, "kind" -> "checking".asJson, "currency" -> "USD".asJson))
+        )
+        walletId = str(wallet, "id").get
+        (rs, _) <- call(
+          Method.POST,
+          uri"/budget/rules",
+          t,
+          Some(Json.obj(
+            "name"       -> "Car".asJson,
+            "conditions" ->
+              Json.arr(Json.obj("field" -> "title".asJson, "operator" -> "contains_any".asJson, "values" -> List("car").asJson)),
+            "actions" -> Json.arr(Json.obj("type" -> "exclude_from_stats".asJson))
+          ))
+        )
+        (_, tx) <- call(
+          Method.POST,
+          uri"/budget/transactions",
+          t,
+          Some(Json.obj(
+            "walletId"    -> walletId.asJson,
+            "kind"        -> "income".asJson,
+            "amountMinor" -> 500_000.asJson,
+            "date"        -> "2026-03-02".asJson,
+            "title"       -> "Sold the car".asJson
+          ))
+        )
+        txId = str(tx, "id").get
+        (ds, _)    <- call(Method.DELETE, Uri.unsafeFromString(s"/budget/transactions/$txId"), t)
+        (_, trash) <- call(Method.GET, uri"/budget/trash", t)
+        (rr, back) <- call(Method.POST, Uri.unsafeFromString(s"/budget/trash/$txId/restore"), t)
+        (ms, _)    <- call(Method.POST, Uri.unsafeFromString(s"/budget/trash/$txId/restore"), t)
+        (_, tag)   <- call(Method.POST, uri"/budget/tags", t, Some(Json.obj("name" -> "Fun".asJson)))
+        tagId = str(tag, "id").get
+        (ts, target) <- call(Method.PUT, Uri.unsafeFromString(s"/budget/tags/$tagId/target"), t, Some(Json.obj("targetPct" -> 15.asJson)))
+        (bs, _)      <- call(Method.PUT, Uri.unsafeFromString(s"/budget/tags/$tagId/target"), t, Some(Json.obj("targetPct" -> 150.asJson)))
+        (tags, _)    <- call(Method.GET, uri"/budget/insights/tags?from=2026-03-01&to=2026-03-31&transfers=true", t)
+        (is, imps)   <- call(Method.GET, uri"/budget/imports", t)
+        (us, _)      <- call(Method.GET, uri"/budget/insights/unbudgeted?from=2026-03-01&to=2026-03-31", t)
+        (_, budget)  <- call(
+          Method.POST,
+          uri"/budget/budgets",
+          t,
+          Some(Json.obj(
+            "name"        -> "All".asJson,
+            "amountMinor" -> 10_000.asJson,
+            "currency"    -> "USD".asJson,
+            "recurrence"  -> "monthly".asJson,
+            "startDate"   -> "2026-01-01".asJson
+          ))
+        )
+        budgetId = str(budget, "id").get
+        (avs, avg) <- call(Method.GET, Uri.unsafeFromString(s"/budget/budgets/$budgetId/averages?asOf=2026-03-15"), t)
+        (bts, bt)  <- call(Method.GET, Uri.unsafeFromString(s"/budget/budgets/$budgetId/transactions?asOf=2026-03-15"), t)
+        (es, _)    <- call(Method.DELETE, uri"/budget/trash", t)
+      } yield {
+        assertEquals((rs, ds, rr, ms), (Status.Created, Status.NoContent, Status.Ok, Status.NotFound))
+        assertEquals(tx.hcursor.get[Boolean]("excludeFromStats"), Right(true), "the rule excluded it")
+        assertEquals(trash.hcursor.downN(0).downField("transaction").get[String]("id"), Right(txId))
+        assertEquals(str(back, "id"), Some(txId))
+        assertEquals((ts, target.hcursor.get[BigDecimal]("targetPct")), (Status.Ok, Right(BigDecimal(15))))
+        assertEquals((bs, tags, is, imps), (Status.BadRequest, Status.Ok, Status.Ok, Json.arr()))
+        assertEquals((us, avs, bts, es), (Status.Ok, Status.Ok, Status.Ok, Status.Ok))
+        assertEquals(avg.hcursor.get[Int]("periods"), Right(2))
+        assertEquals(bt.hcursor.downField("transactions").as[List[Json]].map(_.size), Right(0), "income isn't spending")
+      }
+    }
+  }
+
   // ---- roles and ownership ----
 
   test("an investor may not use admin routes") {

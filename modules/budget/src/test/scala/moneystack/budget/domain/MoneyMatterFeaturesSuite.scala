@@ -114,7 +114,11 @@ class MoneyMatterFeaturesSuite extends munit.FunSuite {
     val march = Period(d(3, 1), d(3, 31))
     val paid  = Set(rent.id -> d(3, 1))
     val plan  = Reports.planned(monthly, List(rent, gym, tv, pay), paid, march, cats, wallets, FxTable.empty).toOption.get
-    assertEquals(plan, List(d(3, 1) -> 20_000L), "only the rent: the gym was skipped, TV is another category, pay is income")
+    assertEquals(
+      plan.map(x => (x.due, x.amountMinor, x.paid)),
+      List((d(3, 1), 20_000L, true)),
+      "only the rent: the gym was skipped, TV is another category, pay is income"
+    )
 
     val spent = entries(List(tx(checking, TxKind.Expense, 21_000, d(3, 1), Some(food))))
     val pace  = Reports.status(monthly, spent, cats, d(3, 10), planned = plan).get.pace.get
@@ -124,7 +128,7 @@ class MoneyMatterFeaturesSuite extends munit.FunSuite {
     val unpaid = Reports.planned(monthly, List(rent), Set.empty, march, cats, wallets, FxTable.empty).toOption.get
     assertEquals(unpaid, Nil, "an occurrence behind nextIndex without a payment was skipped")
     val upcoming = Reports.planned(monthly, List(rent.copy(nextIndex = 2)), Set.empty, march, cats, wallets, FxTable.empty).toOption.get
-    assertEquals(upcoming, List(d(3, 1) -> 20_000L), "an unpaid one still ahead counts")
+    assertEquals(upcoming.map(x => (x.due, x.amountMinor, x.paid)), List((d(3, 1), 20_000L, false)), "an unpaid one still ahead counts")
     assertEquals(
       Reports.planned(monthly, List(rent.copy(nextIndex = 2, active = false)), Set.empty, march, cats, wallets, FxTable.empty),
       Right(Nil),
@@ -155,6 +159,54 @@ class MoneyMatterFeaturesSuite extends munit.FunSuite {
       shown(Reports.byTag(es ++ moved, march, List(save, fun))),
       List(("Savings", 15_000L, Some(BigDecimal(20)), Some(false)), ("Fun", 12_000L, Some(BigDecimal(10)), Some(true))),
       "the transfer to savings counts once; the excluded one not at all"
+    )
+  }
+
+  test("bills still due are covered, earliest first, while the budget has money left") {
+    def bill(day: Int, amount: Long, paid: Boolean = false) =
+      ScheduledBill(ScheduleId.assume(UUID.randomUUID()), Title.applyUnsafe(s"Bill $day"), d(3, day), amount, paid, covered = false)
+    val bills = List(bill(25, 8_000), bill(1, 10_000, paid = true), bill(20, 15_000))
+    // 30,000 available, 10,000 spent (the paid bill): 20,000 left pays the 20th but not also the 25th.
+    val spent = entries(List(tx(checking, TxKind.Expense, 10_000, d(3, 1), Some(food))))
+    val st    = Reports.status(monthly, spent, cats, d(3, 10), planned = bills).get
+    assertEquals(st.bills.map(b => (b.due.getDayOfMonth, b.covered)), List((1, true), (20, true), (25, false)))
+    assertEquals(st.uncoveredMinor, 3_000L)
+    val overspent =
+      Reports.status(monthly, entries(List(tx(checking, TxKind.Expense, 40_000, d(3, 2), Some(food)))), cats, d(3, 10), planned = bills).get
+    assertEquals(overspent.uncoveredMinor, 23_000L, "nothing left: every unpaid bill is missing")
+  }
+
+  test("averages look at the periods before the current one, empty ones included") {
+    val txs = List(
+      tx(checking, TxKind.Expense, 9_000, d(1, 10), Some(food)),
+      tx(checking, TxKind.Expense, 12_000, d(3, 5), Some(food)),
+      tx(checking, TxKind.Expense, 99_000, d(4, 2), Some(food))
+    )
+    val avg = Reports.averages(monthly, entries(txs), cats, d(4, 15), 12)
+    assertEquals((avg.periods, avg.lastSpentMinor, avg.averageSpentMinor), (3, Some(12_000L), Some(7_000L)), "Jan-Mar: 9,000, 0, 12,000")
+    assertEquals(Reports.averages(monthly, entries(txs), cats, d(4, 15), 1).averageSpentMinor, Some(12_000L))
+    assertEquals(Reports.averages(monthly, entries(txs), cats, d(1, 15), 12).periods, 0, "the first period has nothing before it")
+  }
+
+  test("unbudgeted spending is what no running spending budget counts") {
+    val fun      = category("Fun")
+    val rent     = category("Rent")
+    val all      = List(food, fun, rent)
+    val foodOnly = monthly
+    val ended    = budget(Recurrence.Custom, d(1, 1), amount = 1, end = Some(d(2, 28))).copy(categoryIds = List(fun.id))
+    val income   = budget(Recurrence.Monthly, d(1, 1)).copy(income = true)
+    val txs      = List(
+      tx(checking, TxKind.Expense, 1_000, d(3, 2), Some(food)),
+      tx(checking, TxKind.Expense, 2_000, d(3, 3), Some(fun)),
+      tx(checking, TxKind.Expense, 3_000, d(3, 4), Some(rent)),
+      tx(checking, TxKind.Expense, 500, d(3, 5))
+    )
+    val left = Reports.unbudgeted(List(foodOnly, ended, income), entries(txs), Period(d(3, 1), d(3, 31)), all)
+    assertEquals(left.map(c => c.name -> c.amountMinor), List("Rent" -> 3_000L, "Fun" -> 2_000L, "Uncategorized" -> 500L))
+    assertEquals(
+      Reports.unbudgeted(List(budget(Recurrence.Monthly, d(1, 1))), entries(txs), Period(d(3, 1), d(3, 31)), all),
+      Nil,
+      "a budget with no category filter covers everything"
     )
   }
 }

@@ -36,7 +36,7 @@ object BudgetModule {
     val loader       = new Loader[F](wallets, catalog, transactions)
     new BudgetModule[F](
       defaultCurrency,
-      MoneyService.make[F](wallets, catalog, transactions, plans),
+      MoneyService.make[F](wallets, catalog, transactions, plans, Imports.make[F](pool, transactions)),
       PlanService.make[F](new Db[F](pool), loader, wallets, catalog, transactions, plans),
       InsightService.make[F](loader)
     )

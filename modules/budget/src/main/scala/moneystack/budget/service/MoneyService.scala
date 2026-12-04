@@ -2,7 +2,7 @@ package moneystack.budget.service
 
 import moneystack.domain.*
 import moneystack.budget.domain.*
-import moneystack.budget.db.{Catalog, Plans, Transactions, Wallets}
+import moneystack.budget.db.{Catalog, Imports, Plans, Transactions, Wallets}
 import moneystack.platform.FxQuote
 
 import cats.data.EitherT
@@ -42,7 +42,18 @@ trait MoneyService[F[_]] {
   def transactions(user: UserId, filter: MoneyService.Filter): F[List[Transaction]]
   def addTransaction(owner: UserId, b: MoneyService.NewTransaction): F[Either[BudgetError, Transaction]]
   def updateTransaction(owner: UserId, id: TransactionId, b: MoneyService.NewTransaction): F[Either[BudgetError, Transaction]]
+
+  /** Moves the transaction to the trash, where it stays restorable for [[TrashedTransaction.KeepDays]] days. */
   def deleteTransaction(owner: UserId, id: TransactionId): F[Either[BudgetError, Unit]]
+
+  /** `owner`'s trash, newest first; anything past [[TrashedTransaction.KeepDays]] days is purged first. */
+  def trash(owner: UserId): F[List[TrashedTransaction]]
+
+  /** Puts a trashed transaction back. A refund whose purchase is gone comes back as plain income. */
+  def restoreTransaction(owner: UserId, id: TransactionId): F[Either[BudgetError, Transaction]]
+
+  /** Deletes everything in `owner`'s trash for good; answers how much. */
+  def emptyTrash(owner: UserId): F[Int]
 
   /** Excludes `ids` from reports and budgets, or brings them back; only those in `owner`'s wallets. Answers how many. */
   def setExcludeFromStats(owner: UserId, ids: List[TransactionId], excluded: Boolean): F[Either[BudgetError, Int]]
@@ -56,6 +67,12 @@ trait MoneyService[F[_]] {
 
   def importCsv(owner: UserId, wallet: WalletId, csv: String, dryRun: Boolean): F[Either[BudgetError, MoneyService.ImportReport]]
   def exportCsv(user: UserId, from: LocalDate, to: LocalDate): F[String]
+
+  /** `owner`'s CSV imports, newest first. */
+  def imports(owner: UserId): F[List[ImportRecord]]
+
+  /** Deletes the transactions an import added (those still there) and the import; answers how many. */
+  def undoImport(owner: UserId, id: ImportId): F[Either[BudgetError, Int]]
 }
 
 object MoneyService {
@@ -112,7 +129,15 @@ object MoneyService {
 
   final case class RuleRun(matched: Int, changed: Int, applied: Boolean, transactions: List[Transaction])
 
-  final case class ImportReport(rows: Int, imported: Int, duplicates: Int, createdCategories: List[String], errors: List[String])
+  /** `importId` names the import in the history, to undo it; a dry run, or one that added nothing, has none. */
+  final case class ImportReport(
+      rows: Int,
+      imported: Int,
+      duplicates: Int,
+      createdCategories: List[String],
+      errors: List[String],
+      importId: Option[ImportId] = None
+  )
 
   /** Starter categories, after Cashew's and Expense Manager's defaults. */
   val DefaultCategories: List[(String, CategoryKind)] =
@@ -134,7 +159,13 @@ object MoneyService {
     ).map(_ -> CategoryKind.Expense) ++
       List("Salary", "Business", "Investments", "Gifts received", "Refunds", "Other income").map(_ -> CategoryKind.Income)
 
-  def make[F[_]: Async](walletRepo: Wallets[F], catalog: Catalog[F], txRepo: Transactions[F], plans: Plans[F]): MoneyService[F] =
+  def make[F[_]: Async](
+      walletRepo: Wallets[F],
+      catalog: Catalog[F],
+      txRepo: Transactions[F],
+      plans: Plans[F],
+      importRepo: Imports[F]
+  ): MoneyService[F] =
     new MoneyService[F] {
 
       private type R[A] = EitherT[F, BudgetError, A]
@@ -407,8 +438,31 @@ object MoneyService {
       def deleteTransaction(owner: UserId, id: TransactionId): F[Either[BudgetError, Unit]] =
         (for {
           old <- findOwned(owner, id)
-          _   <- lift(txRepo.delete(id, List(old.walletId)))
+          now <- lift(Async[F].delay(Instant.now()))
+          _   <- lift(txRepo.trash(old, List(old.walletId), now))
         } yield ()).value
+
+      def trash(owner: UserId): F[List[TrashedTransaction]] =
+        Async[F].delay(Instant.now()).flatMap(now =>
+          txRepo.purgeTrash(owner, now.minus(java.time.Duration.ofDays(TrashedTransaction.KeepDays.toLong)))
+        ) *> txRepo.trashed(owner)
+
+      def restoreTransaction(owner: UserId, id: TransactionId): F[Either[BudgetError, Transaction]] =
+        (for {
+          item <- EitherT.fromOptionF(txRepo.trashedOne(owner, id), BudgetError.TransactionNotFound(id): BudgetError)
+          t = item.transaction
+          // The purchase a refund gave back may be gone for good; the refund then stays plain income.
+          refundOf <- lift(t.refundOf.flatTraverse(r => txRepo.find(r).map(_.map(_.id))))
+          out      <- EitherT.fromOptionF(txRepo.restore(t.copy(refundOf = refundOf)), BudgetError.RestoreBlocked(id): BudgetError)
+        } yield out).value
+
+      def emptyTrash(owner: UserId): F[Int] =
+        Async[F].delay(Instant.now()).flatMap(now => txRepo.purgeTrash(owner, now.plusSeconds(1)))
+
+      def imports(owner: UserId): F[List[ImportRecord]] = importRepo.list(owner)
+
+      def undoImport(owner: UserId, id: ImportId): F[Either[BudgetError, Int]] =
+        importRepo.undo(owner, id).map(_.toRight(BudgetError.ImportNotFound(id)))
 
       // ---- rules ----
 
@@ -515,9 +569,10 @@ object MoneyService {
               Rules.run(rules, t)._1
             }
           })
-          inserted <- if (dryRun) EitherT.rightT[F, BudgetError](rows.size)
-          else lift(rows.traverse(t => txRepo.insert(t).attempt).map(_.count(_.isRight)))
-        } yield ImportReport(parsed.rows.size, inserted, parsed.rows.size - inserted, missing.map(_._1), Nil)).value
+          recorded <- if (dryRun) EitherT.rightT[F, BudgetError](Option.empty[ImportRecord])
+          else lift(uuid.flatMap(id => importRepo.record(ImportId.assume(id), owner, w.id, parsed.rows.size, rows, now)))
+          inserted = if (dryRun) rows.size else recorded.fold(0)(_.imported)
+        } yield ImportReport(parsed.rows.size, inserted, parsed.rows.size - inserted, missing.map(_._1), Nil, recorded.map(_.id))).value
       }
 
       def exportCsv(user: UserId, from: LocalDate, to: LocalDate): F[String] =

@@ -554,6 +554,127 @@ class BudgetIntegrationSuite extends moneystack.testkit.PostgresSuite[BudgetModu
     }
   }
 
+  test("deleted transactions wait in the trash; an import can be undone") {
+    val (me, them) = (newUser, newUser)
+    for {
+      w      <- wallet(me, "Main")
+      food   <- category(me, "Groceries")
+      buy    <- ok(money.addTransaction(me, txn(w, TxKind.Expense, 5_000, d(7, 1), "Shoes", cat = Some(food.id))))
+      refund <- ok(money.addTransaction(me, txn(w, TxKind.Income, 1_000, d(7, 3), "Shoes refund", refundOf = Some(buy.id))))
+      split  <- ok(money.addTransaction(
+        me,
+        txn(
+          w,
+          TxKind.Expense,
+          3_000,
+          d(7, 2),
+          "Market",
+          splits = Some(List(Split(food.id, 2_000, Some(Body.applyUnsafe("veg"))), Split(food.id, 1_000, None)))
+        )
+      ))
+      _        <- ok(money.deleteTransaction(me, split.id))
+      _        <- ok(money.deleteTransaction(me, refund.id))
+      _        <- ok(money.deleteTransaction(me, buy.id))
+      trashed  <- money.trash(me)
+      theirs   <- money.trash(them)
+      _        <- failsWith(money.restoreTransaction(them, split.id)) { case BudgetError.TransactionNotFound(_) => }
+      back     <- ok(money.restoreTransaction(me, split.id))
+      refunded <- ok(money.restoreTransaction(me, refund.id))
+      _        <- failsWith(money.restoreTransaction(me, split.id)) { case BudgetError.TransactionNotFound(_) => }
+      emptied  <- money.emptyTrash(me)
+      after    <- money.trash(me)
+      july     <- money.transactions(me, MoneyService.Filter(None, None, None, d(7, 1), d(7, 31), 50))
+      csv = "date,description,amount\n2026-08-01,Coffee,-3.50\n2026-08-02,Tea,-2.00\n"
+      imp     <- ok(money.importCsv(me, w.id, csv, dryRun = false))
+      again   <- ok(money.importCsv(me, w.id, csv, dryRun = false))
+      history <- money.imports(me)
+      _       <- failsWith(money.undoImport(them, imp.importId.get)) { case BudgetError.ImportNotFound(_) => }
+      undone  <- ok(money.undoImport(me, imp.importId.get))
+      gone    <- money.imports(me)
+      aug     <- money.transactions(me, MoneyService.Filter(None, None, None, d(8, 1), d(8, 31), 50))
+      reimp   <- ok(money.importCsv(me, w.id, csv, dryRun = false))
+    } yield {
+      assertEquals(trashed.map(_.transaction.id), List(buy.id, refund.id, split.id), "newest first")
+      assertEquals(theirs, Nil)
+      assertEquals(back.splits, split.splits, "splits come back with their notes")
+      assertEquals(refunded.refundOf, None, "the purchase it refunded is still in the trash, so it comes back as plain income")
+      assertEquals(emptied, 1)
+      assertEquals(after, Nil)
+      assertEquals(july.map(_.id).toSet, Set(split.id, refund.id))
+      assertEquals((imp.imported, again.importId), (2, None), "an import that adds nothing leaves no history")
+      assertEquals(history.map(h => (h.imported, h.remaining)), List((2, 2)))
+      assertEquals((undone, gone, aug), (2, Nil, Nil))
+      assertEquals(reimp.imported, 2, "after an undo the same file imports again")
+    }
+  }
+
+  test("a budget lists its transactions, averages, bills it can't cover, and what no budget covers") {
+    val me = newUser
+    for {
+      w      <- wallet(me, "Main")
+      food   <- category(me, "Groceries")
+      dining <- category(me, "Dining")
+      budget <- ok(plans.createBudget(
+        me,
+        PlanService.NewBudget(
+          t("Food"),
+          30_000,
+          usd,
+          Recurrence.Monthly,
+          None,
+          d(1, 1),
+          None,
+          None,
+          Some(List(food.id)),
+          None,
+          None,
+          None,
+          None,
+          None
+        )
+      ))
+      _ <- ok(money.addTransaction(me, txn(w, TxKind.Expense, 6_000, d(1, 10), "Jan shop", cat = Some(food.id))))
+      _ <- ok(money.addTransaction(me, txn(w, TxKind.Expense, 12_000, d(2, 10), "Feb shop", cat = Some(food.id))))
+      a <- ok(money.addTransaction(me, txn(w, TxKind.Expense, 20_000, d(3, 2), "March shop", cat = Some(food.id))))
+      b <- ok(money.addTransaction(me, txn(w, TxKind.Expense, 1_000, d(3, 5), "March snack", cat = Some(food.id))))
+      _ <- ok(money.addTransaction(me, txn(w, TxKind.Expense, 4_000, d(3, 6), "Pizza", cat = Some(dining.id))))
+      _ <- ok(plans.createSchedule(
+        me,
+        PlanService.NewSchedule(
+          ScheduleKind.Bill,
+          t("Veg box"),
+          w.id,
+          TxKind.Expense,
+          12_000,
+          Some(food.id),
+          None,
+          None,
+          Frequency.Monthly,
+          None,
+          d(1, 25),
+          None,
+          None,
+          Some(false),
+          None
+        )
+      ))
+      txs    <- ok(plans.budgetTransactions(me, budget.id, d(3, 15)))
+      avg    <- ok(plans.budgetAverages(me, budget.id, d(3, 15), 12))
+      views  <- ok(plans.budgets(me, d(3, 15)))
+      left   <- ok(plans.unbudgeted(me, Period(d(3, 1), d(3, 31)), usd))
+      notYet <- plans.budgetTransactions(me, budget.id, LocalDate.of(2025, 12, 1))
+    } yield {
+      assertEquals(txs.transactions.map(_.id), List(b.id, a.id), "the period's counted transactions, newest first")
+      assertEquals((avg.periods, avg.lastSpentMinor, avg.averageSpentMinor), (2, Some(12_000L), Some(9_000L)))
+      val st = views.find(_.budget.id == budget.id).get.status.get
+      // March's veg box is the period's only bill: 12,000 due against the 9,000 left.
+      assertEquals(st.bills.map(x => (x.due, x.paid, x.covered)), List((d(3, 25), false, false)))
+      assertEquals(st.uncoveredMinor, 12_000L - 9_000)
+      assertEquals(left.map(c => c.name -> c.amountMinor), List("Dining" -> 4_000L))
+      assert(notYet.isLeft, "before the budget starts there is no period")
+    }
+  }
+
   test("a wallet with more transactions than Postgres allows bind parameters still loads") {
     val owner = newUser
     for {

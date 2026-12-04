@@ -120,6 +120,23 @@ final case class Transaction(
     excludeFromStats: Boolean = false
 )
 
+/** A deleted transaction, restorable until it is [[TrashedTransaction.KeepDays]] days old. */
+final case class TrashedTransaction(transaction: Transaction, deletedAt: Instant)
+object TrashedTransaction {
+  val KeepDays = 30
+}
+
+/** One CSV import into a wallet. `remaining` of the transactions it added are still there to undo. */
+final case class ImportRecord(
+    id: ImportId,
+    walletId: WalletId,
+    rows: Int,
+    imported: Int,
+    duplicates: Int,
+    remaining: Int,
+    createdAt: Instant
+)
+
 /** What a user set on one period of a budget, keyed by the period's first day. */
 final case class BudgetPeriodMark(budgetId: BudgetId, periodStart: LocalDate, note: Option[String], rolloverReset: Boolean)
 
@@ -260,4 +277,8 @@ object BudgetError {
   final case class ScheduleFinished(id: ScheduleId)                    extends BudgetError
   final case class AlreadyRecorded(id: ScheduleId, due: LocalDate)     extends BudgetError
   final case class ImportFailed(errors: List[String])                  extends BudgetError
+  final case class ImportNotFound(id: ImportId)                        extends BudgetError
+
+  /** A trashed transaction can't come back: one with its id, import key or schedule occurrence is there now. */
+  final case class RestoreBlocked(id: TransactionId) extends BudgetError
 }

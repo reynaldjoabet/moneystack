@@ -25,6 +25,15 @@ trait PlanService[F[_]] {
   def budgets(owner: UserId, asOf: LocalDate): F[Either[BudgetError, List[PlanService.BudgetView]]]
   def budgetHistory(owner: UserId, id: BudgetId, asOf: LocalDate, periods: Int): F[Either[BudgetError, List[PlanService.PeriodSpend]]]
 
+  /** Last and mean spending over up to `periods` (1-12) periods before the one containing `asOf`. */
+  def budgetAverages(owner: UserId, id: BudgetId, asOf: LocalDate, periods: Int): F[Either[BudgetError, BudgetAverages]]
+
+  /** Every transaction the budget counts in its period containing `asOf`, newest first. */
+  def budgetTransactions(owner: UserId, id: BudgetId, asOf: LocalDate): F[Either[BudgetError, PlanService.PeriodTransactions]]
+
+  /** Spending in `period` that none of `owner`'s budgets counts, by category, in `currency`. */
+  def unbudgeted(owner: UserId, period: Period, currency: CurrencyCode): F[Either[BudgetError, List[CategoryTotal]]]
+
   /** `start` must be the first day of one of the budget's periods. `None` clears the note. */
   def setPeriodNote(owner: UserId, id: BudgetId, start: LocalDate, note: Option[String]): F[Either[BudgetError, BudgetPeriodMark]]
 
@@ -73,6 +82,11 @@ object PlanService {
   final case class BudgetView(budget: Budget, status: Option[BudgetStatus])
 
   final case class PeriodSpend(period: Period, spentMinor: Long, amountMinor: Long)
+
+  final case class PeriodTransactions(period: Period, transactions: List[Transaction])
+
+  /** Most periods [[PlanService.budgetAverages]] looks back over. */
+  val MaxAveragePeriods = 12
 
   final case class NewSchedule(
       kind: ScheduleKind,
@@ -230,6 +244,42 @@ object PlanService {
           } yield Reports.history(b, es, snap.categories, asOf, periods.max(1).min(60)).map { case (p, s) =>
             PeriodSpend(p, s, b.amountMinor)
           }
+        }
+
+      private def budget(owner: UserId, id: BudgetId): R[Budget] =
+        EitherT.fromOptionF(plans.budgets(owner).map(_.find(_.id == id)), BudgetError.BudgetNotFound(id): BudgetError)
+
+      /** The budget's periods from `n` before the one containing `asOf` through that one, as one span. */
+      private def span(b: Budget, asOf: LocalDate, n: Int): Option[Period] = {
+        val ps = Periods.periodOf(b, asOf).toList
+          .flatMap(p => Iterator.iterate(Option(p))(_.flatMap(Periods.previous(b, _))).takeWhile(_.isDefined).flatten.take(n + 1))
+        Option.when(ps.nonEmpty)(Period(ps.map(_.from).min, ps.map(_.to).max))
+      }
+
+      def budgetAverages(owner: UserId, id: BudgetId, asOf: LocalDate, periods: Int): F[Either[BudgetError, BudgetAverages]] = {
+        val n = periods.max(1).min(MaxAveragePeriods)
+        (for {
+          b    <- budget(owner, id)
+          snap <- lift(span(b, asOf, n).fold(loader.reference(owner))(loader.within(owner, _)))
+          es   <- EitherT.fromEither[F](snap.entries(b.currency))
+        } yield Reports.averages(b, es, snap.categories, asOf, n)).value
+      }
+
+      def budgetTransactions(owner: UserId, id: BudgetId, asOf: LocalDate): F[Either[BudgetError, PeriodTransactions]] =
+        (for {
+          b    <- budget(owner, id)
+          p    <- EitherT.fromOption[F](Periods.periodOf(b, asOf), BudgetError.Invalid(s"the budget isn't running on $asOf"): BudgetError)
+          snap <- lift(loader.within(owner, p))
+          es   <- EitherT.fromEither[F](snap.entries(b.currency))
+          ids = Reports.counted(b, es, p, snap.categories).map(_.txId).toSet
+        } yield PeriodTransactions(
+          p,
+          snap.transactions.filter(t => ids(t.id)).sortBy(t => (t.date, t.createdAt)).reverse
+        )).value
+
+      def unbudgeted(owner: UserId, period: Period, currency: CurrencyCode): F[Either[BudgetError, List[CategoryTotal]]] =
+        (plans.budgets(owner), loader.within(owner, period)).tupled.map { (bs, snap) =>
+          snap.entries(currency).map(Reports.unbudgeted(bs, _, period, snap.categories))
         }
 
       // ---- schedules ----

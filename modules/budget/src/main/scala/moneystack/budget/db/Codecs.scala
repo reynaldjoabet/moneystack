@@ -32,6 +32,7 @@ object Codecs {
   val scheduleId: Codec[ScheduleId]       = uuid.imap(ScheduleId.assume)(_.value)
   val objectiveId: Codec[ObjectiveId]     = uuid.imap(ObjectiveId.assume)(_.value)
   val ruleId: Codec[RuleId]               = uuid.imap(RuleId.assume)(_.value)
+  val importId: Codec[ImportId]           = uuid.imap(ImportId.assume)(_.value)
 
   val walletIds: Codec[List[WalletId]]     = ids(WalletId.assume, _.value)
   val categoryIds: Codec[List[CategoryId]] = ids(CategoryId.assume, _.value)
@@ -167,4 +168,14 @@ object Codecs {
     (ruleId *: userId *: title *: int4 *: bool *: bool *: json[List[Condition]] *: json[List[Action]] *: int8 *: instant).to[Rule]
 
   val fxQuote: Codec[FxQuote] = (currency *: currency *: date *: fine).to[FxQuote]
+
+  val importRecord: Codec[ImportRecord] = (importId *: walletId *: int4 *: int4 *: int4 *: int4 *: instant).to[ImportRecord]
+
+  /** A whole transaction as JSON text; queries cast it to and from `jsonb`. */
+  val transactionJson: Codec[Transaction] = {
+    import TrashJson.given
+    json[Transaction]
+  }
+
+  val trashed: Codec[TrashedTransaction] = (transactionJson *: instant).to[TrashedTransaction]
 }

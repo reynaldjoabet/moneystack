@@ -30,3 +30,6 @@ object ObjectiveId extends RefinedType[UUID, Pure] {}
 
 type RuleId = RuleId.T
 object RuleId extends RefinedType[UUID, Pure] {}
+
+type ImportId = ImportId.T
+object ImportId extends RefinedType[UUID, Pure] {}

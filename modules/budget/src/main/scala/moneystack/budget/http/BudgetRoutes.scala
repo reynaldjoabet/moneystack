@@ -35,6 +35,7 @@ final class BudgetRoutes[F[_]: Async](
   private val ObjectiveIdVar   = new UuidVar(ObjectiveId.assume)
   private val UserIdVar        = new UuidVar(UserId.assume)
   private val TagIdVar         = new UuidVar(TagId.assume)
+  private val ImportIdVar      = new UuidVar(ImportId.assume)
 
   private given QueryParamDecoder[WalletId]     = uuidParam("wallet id", WalletId.assume)
   private given QueryParamDecoder[CategoryId]   = uuidParam("category id", CategoryId.assume)
@@ -73,11 +74,11 @@ final class BudgetRoutes[F[_]: Async](
     val body = errorBody(err)
     err match {
       case WalletNotFound(_) | CategoryNotFound(_) | PayeeNotFound(_) | TagNotFound(_) | TransactionNotFound(_) | BudgetNotFound(_) |
-          ScheduleNotFound(_) | ObjectiveNotFound(_) | RuleNotFound(_) => NotFound(body)
-      case ReadOnlyWallet(_)                           => Forbidden(body)
-      case ScheduleFinished(_) | AlreadyRecorded(_, _) => Conflict(body)
-      case ImportFailed(errors)                        => BadRequest(Map("errors" -> errors).asJson)
-      case _                                           => BadRequest(body)
+          ScheduleNotFound(_) | ObjectiveNotFound(_) | RuleNotFound(_) | ImportNotFound(_) => NotFound(body)
+      case ReadOnlyWallet(_)                                               => Forbidden(body)
+      case ScheduleFinished(_) | AlreadyRecorded(_, _) | RestoreBlocked(_) => Conflict(body)
+      case ImportFailed(errors)                                            => BadRequest(Map("errors" -> errors).asJson)
+      case _                                                               => BadRequest(body)
     }
   }
 
@@ -217,6 +218,23 @@ final class BudgetRoutes[F[_]: Async](
     case req @ POST -> Root / "budget" / "rules" / RuleIdVar(id) / "run" :? ApplyParam(apply) =>
       authed(req)(u => money.runRuleOnHistory(u, id, apply.getOrElse(false)).flatMap(respond(_)(Ok(_))))
 
+    // ---- imports & trash ----
+
+    case req @ GET -> Root / "budget" / "imports" =>
+      authed(req)(u => money.imports(u).flatMap(Ok(_)))
+
+    case req @ DELETE -> Root / "budget" / "imports" / ImportIdVar(id) =>
+      authed(req)(u => money.undoImport(u, id).flatMap(respond(_)(n => Ok(Map("deleted" -> n).asJson))))
+
+    case req @ GET -> Root / "budget" / "trash" =>
+      authed(req)(u => money.trash(u).flatMap(Ok(_)))
+
+    case req @ POST -> Root / "budget" / "trash" / TransactionIdVar(id) / "restore" =>
+      authed(req)(u => money.restoreTransaction(u, id).flatMap(respond(_)(Ok(_))))
+
+    case req @ DELETE -> Root / "budget" / "trash" =>
+      authed(req)(u => money.emptyTrash(u).flatMap(n => Ok(Map("deleted" -> n).asJson)))
+
     // ---- budgets ----
 
     case req @ GET -> Root / "budget" / "budgets" :? AsOf(d) =>
@@ -238,6 +256,14 @@ final class BudgetRoutes[F[_]: Async](
 
     case req @ GET -> Root / "budget" / "budgets" / BudgetIdVar(id) / "history" :? AsOf(d) +& PeriodsParam(n) =>
       authed(req)(u => asOf(d)(day => plans.budgetHistory(u, id, day, n.getOrElse(6)).flatMap(respond(_)(Ok(_)))))
+
+    case req @ GET -> Root / "budget" / "budgets" / BudgetIdVar(id) / "averages" :? AsOf(d) +& PeriodsParam(n) =>
+      authed(req)(u =>
+        asOf(d)(day => plans.budgetAverages(u, id, day, n.getOrElse(PlanService.MaxAveragePeriods)).flatMap(respond(_)(Ok(_))))
+      )
+
+    case req @ GET -> Root / "budget" / "budgets" / BudgetIdVar(id) / "transactions" :? AsOf(d) =>
+      authed(req)(u => asOf(d)(day => plans.budgetTransactions(u, id, day).flatMap(respond(_)(Ok(_)))))
 
     // ---- schedules ----
 
@@ -335,6 +361,13 @@ final class BudgetRoutes[F[_]: Async](
             scoped(from, to, c, cats.data.Validated.validNel[ParseFailure, List[WalletId]](Nil))((p, ccy, _) =>
               insights.tags(u, p, tags, ccy, tr.getOrElse(false)).flatMap(respond(_)(Ok(_)))
             )
+        )
+      )
+
+    case req @ GET -> Root / "budget" / "insights" / "unbudgeted" :? From(from) +& To(to) +& CurrencyParam(c) =>
+      authed(req)(u =>
+        scoped(from, to, c, cats.data.Validated.validNel[ParseFailure, List[WalletId]](Nil))((p, ccy, _) =>
+          plans.unbudgeted(u, p, ccy).flatMap(respond(_)(Ok(_)))
         )
       )
 

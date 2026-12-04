@@ -8,7 +8,7 @@ import cats.syntax.all.*
 import skunk.{Command, Query, Session}
 import skunk.implicits.*
 
-import java.time.LocalDate
+import java.time.{Instant, LocalDate}
 
 /** Transactions with their splits. Writes that must commit with other changes take a session. */
 trait Transactions[F[_]] {
@@ -17,7 +17,6 @@ trait Transactions[F[_]] {
   /** Inserts unless the schedule occurrence or import key is already recorded; `None` if it was. */
   def insertIfNewIn(s: Session[F], t: Transaction): F[Option[Transaction]]
   def replace(t: Transaction): F[Option[Transaction]]
-  def delete(id: TransactionId, wallets: List[WalletId]): F[Boolean]
 
   /** Transactions touching any of `wallets` (as source or transfer destination). */
   def forWallets(wallets: List[WalletId]): F[List[Transaction]]
@@ -44,11 +43,25 @@ trait Transactions[F[_]] {
 
   /** The import keys already recorded in `wallet`, for de-duplicating a CSV import. */
   def importKeys(wallet: WalletId): F[Set[String]]
+
+  /** Deletes `t`, if it is in one of `wallets`, and keeps a copy in its owner's trash. */
+  def trash(t: Transaction, wallets: List[WalletId], at: Instant): F[Boolean]
+  def trashed(owner: UserId): F[List[TrashedTransaction]]
+  def trashedOne(owner: UserId, id: TransactionId): F[Option[TrashedTransaction]]
+
+  /** Puts `t` back and takes it out of the trash; `None` if something now in its place (same id, import key or schedule occurrence) prevents it. */
+  def restore(t: Transaction): F[Option[Transaction]]
+
+  /** Removes `owner`'s trash deleted before `before`. */
+  def purgeTrash(owner: UserId, before: Instant): F[Int]
 }
 
 object Transactions {
 
-  import Codecs.{split as splitC, transaction as txC, transactionId as txIdC, userId as userIdC, walletId as walletIdC}
+  import Codecs.{
+    instant as instantC, split as splitC, transaction as txC, transactionId as txIdC, transactionJson as txJsonC, trashed as trashedC,
+    userId as userIdC, walletId as walletIdC
+  }
   import skunk.codec.all.{bool, date, int4, int8, varchar}
 
   def make[F[_]: Concurrent](pool: Resource[F, Session[F]]): Transactions[F] = new Transactions[F] {
@@ -73,12 +86,39 @@ object Transactions {
         }
       )
 
-    def delete(id: TransactionId, wallets: List[WalletId]): F[Boolean] =
+    private def changed(c: skunk.data.Completion): Int = c match {
+      case skunk.data.Completion.Delete(n) => n
+      case skunk.data.Completion.Update(n) => n
+      case skunk.data.Completion.Insert(n) => n
+      case _                               => 0
+    }
+
+    def trash(t: Transaction, wallets: List[WalletId], at: Instant): F[Boolean] =
       if (wallets.isEmpty) Concurrent[F].pure(false)
-      else pool.use(_.prepare(Q.delete(wallets.size)).flatMap(_.execute((id, wallets)))).map {
-        case skunk.data.Completion.Delete(n) => n > 0
-        case _                               => false
-      }
+      else pool.use(s =>
+        s.transaction.use { _ =>
+          s.prepare(Q.delete(wallets.size)).flatMap(_.execute((t.id, wallets))).map(changed).flatMap { n =>
+            if (n == 0) Concurrent[F].pure(false)
+            else s.prepare(Q.insertTrash).flatMap(_.execute((t.id, t.ownerId, t.walletId, t, at))).as(true)
+          }
+        }
+      )
+
+    def trashed(owner: UserId): F[List[TrashedTransaction]] =
+      pool.use(_.prepare(Q.trashed).flatMap(_.stream(owner, 256).compile.toList))
+
+    def trashedOne(owner: UserId, id: TransactionId): F[Option[TrashedTransaction]] =
+      pool.use(_.prepare(Q.trashedOne).flatMap(_.option((owner, id))))
+
+    def restore(t: Transaction): F[Option[Transaction]] =
+      pool.use(s =>
+        s.transaction.use { _ =>
+          insertIfNewIn(s, t).flatTap(_.traverse_(_ => s.prepare(Q.untrash).flatMap(_.execute((t.ownerId, t.id)))))
+        }
+      )
+
+    def purgeTrash(owner: UserId, before: Instant): F[Int] =
+      pool.use(_.prepare(Q.purgeTrash).flatMap(_.execute((owner, before)))).map(changed)
 
     /** Attaches each transaction's splits. */
     private def withSplits(txs: List[Transaction], splits: List[(TransactionId, Split)]): List[Transaction] = {
@@ -202,6 +242,24 @@ object Transactions {
 
     def loggedDays(n: Int): Query[(UserId, (List[WalletId], List[WalletId])), LocalDate] =
       sql"SELECT DISTINCT t.tx_date FROM budget.transactions t WHERE t.created_by = $userIdC AND ${touching(n)}".query(date)
+
+    val insertTrash: Command[(TransactionId, UserId, WalletId, Transaction, Instant)] =
+      sql"""INSERT INTO budget.transaction_trash (id, owner_id, wallet_id, data, deleted_at)
+            VALUES ($txIdC, $userIdC, $walletIdC, $txJsonC::jsonb, $instantC)""".command
+
+    private val trashCols = sql"data::text, deleted_at"
+
+    val trashed: Query[UserId, TrashedTransaction] =
+      sql"SELECT $trashCols FROM budget.transaction_trash WHERE owner_id = $userIdC ORDER BY deleted_at DESC".query(trashedC)
+
+    val trashedOne: Query[(UserId, TransactionId), TrashedTransaction] =
+      sql"SELECT $trashCols FROM budget.transaction_trash WHERE owner_id = $userIdC AND id = $txIdC".query(trashedC)
+
+    val untrash: Command[(UserId, TransactionId)] =
+      sql"DELETE FROM budget.transaction_trash WHERE owner_id = $userIdC AND id = $txIdC".command
+
+    val purgeTrash: Command[(UserId, Instant)] =
+      sql"DELETE FROM budget.transaction_trash WHERE owner_id = $userIdC AND deleted_at < $instantC".command
 
     val importKeys: Query[WalletId, String] =
       sql"SELECT import_key FROM budget.transactions WHERE wallet_id = $walletIdC AND import_key IS NOT NULL".query(varchar(64))
