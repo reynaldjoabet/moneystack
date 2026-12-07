@@ -75,15 +75,16 @@ lazy val platform = (project in file("modules/platform"))
     commonSettings,
     name := "moneystack-platform",
     libraryDependencies ++= Seq(
-      "io.github.iltotore" %% "iron-skunk"                 % Versions.iron,
-      "io.github.iltotore" %% "iron-circe"                 % Versions.iron,
-      "org.tpolecat"       %% "skunk-core"                 % Versions.skunk,
-      "org.typelevel"      %% "cats-effect"                % Versions.ce,
-      "org.http4s"         %% "http4s-dsl"                 % Versions.http4s,
-      "org.http4s"         %% "http4s-circe"               % Versions.http4s,
-      "io.circe"           %% "circe-core"                 % Versions.circe,
-      "org.flywaydb"        % "flyway-database-postgresql" % Versions.flyway,
-      "org.postgresql"      % "postgresql"                 % Versions.postgresJdbc
+      "io.github.iltotore" %% "iron-skunk"  % Versions.iron,
+      "io.github.iltotore" %% "iron-circe"  % Versions.iron,
+      "org.tpolecat"       %% "skunk-core"  % Versions.skunk,
+      "org.typelevel"      %% "cats-effect" % Versions.ce,
+      "org.http4s"         %% "http4s-dsl"  % Versions.http4s,
+      "io.circe"           %% "circe-core"  % Versions.circe,
+      // JsonHelper: jsoniter-scala reads and writes JSON text into circe's Json, replacing http4s-circe.
+      "com.github.plokhotnyuk.jsoniter-scala" %% "jsoniter-scala-circe"       % Versions.jsoniter,
+      "org.flywaydb"                           % "flyway-database-postgresql" % Versions.flyway,
+      "org.postgresql"                         % "postgresql"                 % Versions.postgresJdbc
     )
   )
 
@@ -105,7 +106,7 @@ lazy val testkit = (project in file("modules/testkit"))
 lazy val featureModule = Seq(
   libraryDependencies ++= Seq(
     "io.circe" %% "circe-generic" % Versions.circe,
-    "io.circe" %% "circe-parser"  % Versions.circe
+    "io.circe" %% "circe-parser"  % Versions.circe % Test
   ) ++ testDeps,
   // Testcontainers' containers are only removed when the JVM exits: forking gives each run its own
   // JVM, so they don't pile up in the long-running sbt server. Integration inherits this from Test.
@@ -181,11 +182,11 @@ lazy val root = (project in file("."))
       "org.tpolecat"         %% "skunk-core"                                % Versions.skunk,
       "org.http4s"           %% "http4s-ember-server"                       % Versions.http4s,
       "org.http4s"           %% "http4s-ember-client"                       % Versions.http4s,
-      "org.http4s"           %% "http4s-circe"                              % Versions.http4s,
+      "org.http4s"           %% "http4s-circe"                              % Versions.http4s   % Test,
       "org.http4s"           %% "http4s-dsl"                                % Versions.http4s,
       "io.circe"             %% "circe-core"                                % Versions.circe,
       "io.circe"             %% "circe-generic"                             % Versions.circe,
-      "io.circe"             %% "circe-parser"                              % Versions.circe,
+      "io.circe"             %% "circe-parser"                              % Versions.circe    % Test,
       "org.typelevel"        %% "cats-effect"                               % Versions.ce,
       "is.cir"               %% "ciris"                                     % Versions.ciris,
       "org.typelevel"        %% "log4cats-slf4j"                            % Versions.log4cats,

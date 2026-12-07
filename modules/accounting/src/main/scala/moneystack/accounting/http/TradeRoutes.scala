@@ -7,7 +7,7 @@ import moneystack.accounting.service.{CatalogService, TradeService}
 import cats.effect.*
 import cats.syntax.all.*
 import org.http4s.*
-import org.http4s.circe.CirceEntityCodec.*
+import moneystack.platform.JsonHelper.given
 
 /**
  * Contacts, tax rates, items, invoices/bills, receipts/bill payments, stock

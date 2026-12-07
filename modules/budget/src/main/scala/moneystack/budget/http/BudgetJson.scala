@@ -4,7 +4,7 @@ import moneystack.domain.*
 import moneystack.budget.domain.*
 import moneystack.budget.service.*
 import moneystack.platform.FxQuote
-import moneystack.platform.JsonSupport.enumCodec
+import moneystack.platform.EnumCodec
 
 import io.circe.*
 import io.circe.generic.semiauto.*
@@ -17,14 +17,14 @@ object BudgetJson {
 
   export RuleJson.given
 
-  given Codec[WalletKind]     = enumCodec(WalletKind.render, WalletKind.parse)
-  given Codec[CategoryKind]   = enumCodec(CategoryKind.render, CategoryKind.parse)
-  given Codec[CategorySource] = enumCodec(CategorySource.render, CategorySource.parse)
-  given Codec[Recurrence]     = enumCodec(Recurrence.render, Recurrence.parse)
-  given Codec[ScheduleKind]   = enumCodec(ScheduleKind.render, ScheduleKind.parse)
-  given Codec[Frequency]      = enumCodec(Frequency.render, Frequency.parse)
-  given Codec[ObjectiveKind]  = enumCodec(ObjectiveKind.render, ObjectiveKind.parse)
-  given Codec[Bucket]         = enumCodec(Bucket.render, Bucket.parse)
+  given Codec[WalletKind]     = EnumCodec(WalletKind.render, WalletKind.parse)
+  given Codec[CategoryKind]   = EnumCodec(CategoryKind.render, CategoryKind.parse)
+  given Codec[CategorySource] = EnumCodec(CategorySource.render, CategorySource.parse)
+  given Codec[Recurrence]     = EnumCodec(Recurrence.render, Recurrence.parse)
+  given Codec[ScheduleKind]   = EnumCodec(ScheduleKind.render, ScheduleKind.parse)
+  given Codec[Frequency]      = EnumCodec(Frequency.render, Frequency.parse)
+  given Codec[ObjectiveKind]  = EnumCodec(ObjectiveKind.render, ObjectiveKind.parse)
+  given Codec[Bucket]         = EnumCodec(Bucket.render, Bucket.parse)
 
   given Encoder[Wallet]                    = deriveEncoder
   given Encoder[MoneyService.WalletView]   = deriveEncoder

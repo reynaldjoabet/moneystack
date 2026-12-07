@@ -1,7 +1,7 @@
 package moneystack.budget.db
 
 import moneystack.budget.domain.*
-import moneystack.platform.JsonSupport.enumCodec
+import moneystack.platform.EnumCodec
 
 import io.circe.Codec
 import io.circe.generic.semiauto.deriveCodec
@@ -11,7 +11,7 @@ import io.github.iltotore.iron.circe.given
 object TrashJson {
   import RuleJson.given
 
-  given Codec[CategorySource] = enumCodec(CategorySource.render, CategorySource.parse)
+  given Codec[CategorySource] = EnumCodec(CategorySource.render, CategorySource.parse)
   given Codec[Split]          = deriveCodec
   given Codec[Transaction]    = deriveCodec
 }

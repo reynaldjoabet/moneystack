@@ -9,7 +9,7 @@ import cats.effect.*
 import cats.syntax.all.*
 import io.circe.syntax.*
 import org.http4s.*
-import org.http4s.circe.CirceEntityCodec.*
+import moneystack.platform.JsonHelper.given
 
 /**
  * The caller's own portfolio under `/portfolio`: every read and write is

@@ -1,6 +1,6 @@
 package moneystack.budget.domain
 
-import moneystack.platform.JsonSupport.enumCodec
+import moneystack.platform.EnumCodec
 
 import cats.syntax.all.*
 import io.circe.*
@@ -14,11 +14,11 @@ import io.github.iltotore.iron.circe.given
  */
 object RuleJson {
 
-  given Codec[TxKind]    = enumCodec(TxKind.render, TxKind.parse)
-  given Codec[TextField] = enumCodec(TextField.render, TextField.parse)
-  given Codec[TextOp]    = enumCodec(TextOp.render, TextOp.parse)
-  given Codec[AmountOp]  = enumCodec(AmountOp.render, AmountOp.parse)
-  given Codec[NoteMode]  = enumCodec(NoteMode.render, NoteMode.parse)
+  given Codec[TxKind]    = EnumCodec(TxKind.render, TxKind.parse)
+  given Codec[TextField] = EnumCodec(TextField.render, TextField.parse)
+  given Codec[TextOp]    = EnumCodec(TextOp.render, TextOp.parse)
+  given Codec[AmountOp]  = EnumCodec(AmountOp.render, AmountOp.parse)
+  given Codec[NoteMode]  = EnumCodec(NoteMode.render, NoteMode.parse)
 
   private def membership(in: Boolean)  = if (in) "in" else "not_in"
   private def membershipOf(c: HCursor) = c.get[String]("operator").flatMap {

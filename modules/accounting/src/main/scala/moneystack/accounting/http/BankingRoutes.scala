@@ -6,7 +6,7 @@ import moneystack.accounting.service.BankingService
 import cats.effect.*
 import cats.syntax.all.*
 import org.http4s.*
-import org.http4s.circe.CirceEntityCodec.*
+import moneystack.platform.JsonHelper.given
 
 /** Bank rules and the bank feed. */
 final class BankingRoutes[F[_]: Async](auth: Auth[F], banking: BankingService[F])

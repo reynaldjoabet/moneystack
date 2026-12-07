@@ -1,11 +1,11 @@
 package moneystack.auth
 
 import moneystack.domain.UserId
+import moneystack.platform.JsonHelper
 
 import cats.effect.*
 import cats.syntax.all.*
 import io.circe.Json
-import io.circe.parser.parse
 import pdi.jwt.{JwtAlgorithm, JwtCirce, JwtClaim}
 
 import java.time.{Clock as JClock, Instant, ZoneOffset}
@@ -39,7 +39,7 @@ object Tokens {
         Clock[F].realTimeInstant.map { now =>
           val expiresAt = now.plusSeconds(ttl.toSeconds)
           val claim     = JwtClaim(
-            content = Json.obj("ver" -> Json.fromInt(version)).noSpaces,
+            content = JsonHelper.print(Json.obj("ver" -> Json.fromInt(version))),
             issuer = Some(issuer),
             subject = Some(user.value.toString),
             issuedAt = Some(now.getEpochSecond),
@@ -59,7 +59,7 @@ object Tokens {
             .flatMap { claim =>
               (
                 claim.subject.flatMap(s => Either.catchNonFatal(UUID.fromString(s)).toOption).map(UserId.assume),
-                parse(claim.content).flatMap(_.hcursor.get[Int]("ver")).toOption
+                JsonHelper.parse(claim.content).flatMap(_.hcursor.get[Int]("ver")).toOption
               ).mapN(Claims.apply)
             }
         }

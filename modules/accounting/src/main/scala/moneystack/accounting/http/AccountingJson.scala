@@ -3,6 +3,7 @@ package moneystack.accounting.http
 import moneystack.domain.*
 import moneystack.accounting.domain.*
 import moneystack.accounting.service.*
+import moneystack.platform.EnumCodec
 
 import io.circe.*
 import io.circe.generic.semiauto.*
@@ -13,21 +14,18 @@ import java.time.LocalDate
 
 object AccountingJson {
 
-  private def enumCodec[A](render: A => String, parse: String => Either[String, A]): Codec[A] =
-    Codec.from(Decoder.decodeString.emap(parse), Encoder.encodeString.contramap(render))
-
   // ---- enums ----
-  given Codec[AccountType]      = enumCodec(AccountType.render, AccountType.parse)
-  given Codec[Side]             = enumCodec(Side.render, Side.parse)
-  given Codec[JournalSource]    = enumCodec(JournalSource.render, JournalSource.parse)
-  given Codec[ContactKind]      = enumCodec(ContactKind.render, ContactKind.parse)
-  given Codec[ItemKind]         = enumCodec(ItemKind.render, ItemKind.parse)
-  given Codec[DocumentKind]     = enumCodec(DocumentKind.render, DocumentKind.parse)
-  given Codec[BankTxStatus]     = enumCodec(BankTxStatus.render, BankTxStatus.parse)
-  given Codec[RuleApplyTo]      = enumCodec(RuleApplyTo.render, RuleApplyTo.parse)
-  given Codec[Conjunction]      = enumCodec(Conjunction.render, Conjunction.parse)
-  given Codec[RuleField]        = enumCodec(RuleField.render, RuleField.parse)
-  given Codec[RuleOperator]     = enumCodec(RuleOperator.render, RuleOperator.parse)
+  given Codec[AccountType]      = EnumCodec(AccountType.render, AccountType.parse)
+  given Codec[Side]             = EnumCodec(Side.render, Side.parse)
+  given Codec[JournalSource]    = EnumCodec(JournalSource.render, JournalSource.parse)
+  given Codec[ContactKind]      = EnumCodec(ContactKind.render, ContactKind.parse)
+  given Codec[ItemKind]         = EnumCodec(ItemKind.render, ItemKind.parse)
+  given Codec[DocumentKind]     = EnumCodec(DocumentKind.render, DocumentKind.parse)
+  given Codec[BankTxStatus]     = EnumCodec(BankTxStatus.render, BankTxStatus.parse)
+  given Codec[RuleApplyTo]      = EnumCodec(RuleApplyTo.render, RuleApplyTo.parse)
+  given Codec[Conjunction]      = EnumCodec(Conjunction.render, Conjunction.parse)
+  given Codec[RuleField]        = EnumCodec(RuleField.render, RuleField.parse)
+  given Codec[RuleOperator]     = EnumCodec(RuleOperator.render, RuleOperator.parse)
   given Encoder[RootType]       = Encoder.encodeString.contramap(_.toString.toLowerCase)
   given Encoder[DocumentStatus] = Encoder.encodeString.contramap {
     case DocumentStatus.Open          => "open"
@@ -150,9 +148,9 @@ object AccountingJson {
   given Decoder[CategorizeBody] = deriveDecoder
 
   // ---- workflow & cash ----
-  given Codec[Every]                = enumCodec(Every.render, Every.parse)
-  given Codec[DocumentEventKind]    = enumCodec(DocumentEventKind.render, DocumentEventKind.parse)
-  given Codec[ReconciliationStatus] = enumCodec(ReconciliationStatus.render, ReconciliationStatus.parse)
+  given Codec[Every]                = EnumCodec(Every.render, Every.parse)
+  given Codec[DocumentEventKind]    = EnumCodec(DocumentEventKind.render, DocumentEventKind.parse)
+  given Codec[ReconciliationStatus] = EnumCodec(ReconciliationStatus.render, ReconciliationStatus.parse)
 
   given Encoder[TradeService.NewDocument] = {
     import WorkflowService.Payload.given

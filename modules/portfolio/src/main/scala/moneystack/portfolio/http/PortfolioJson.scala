@@ -3,7 +3,7 @@ package moneystack.portfolio.http
 import moneystack.domain.*
 import moneystack.portfolio.domain.*
 import moneystack.portfolio.service.*
-import moneystack.platform.JsonSupport.enumCodec
+import moneystack.platform.EnumCodec
 
 import io.circe.*
 import io.circe.generic.semiauto.*
@@ -15,15 +15,15 @@ import java.time.LocalDate
 object PortfolioJson {
 
   // ---- enums ----
-  given Codec[AccountKind]      = enumCodec(AccountKind.render, AccountKind.parse)
-  given Codec[Tracking]         = enumCodec(Tracking.render, Tracking.parse)
-  given Codec[AssetKind]        = enumCodec(AssetKind.render, AssetKind.parse)
-  given Codec[ActivityType]     = enumCodec(ActivityType.render, ActivityType.parse)
-  given Codec[AltAssetKind]     = enumCodec(AltAssetKind.render, AltAssetKind.parse)
-  given Codec[VehicleClass]     = enumCodec(VehicleClass.render, VehicleClass.parse)
-  given Codec[DepreciationPace] = enumCodec(DepreciationPace.render, DepreciationPace.parse)
-  given Codec[LiabilityKind]    = enumCodec(LiabilityKind.render, LiabilityKind.parse)
-  given Codec[RebalanceMode]    = enumCodec(RebalanceMode.render, RebalanceMode.parse)
+  given Codec[AccountKind]      = EnumCodec(AccountKind.render, AccountKind.parse)
+  given Codec[Tracking]         = EnumCodec(Tracking.render, Tracking.parse)
+  given Codec[AssetKind]        = EnumCodec(AssetKind.render, AssetKind.parse)
+  given Codec[ActivityType]     = EnumCodec(ActivityType.render, ActivityType.parse)
+  given Codec[AltAssetKind]     = EnumCodec(AltAssetKind.render, AltAssetKind.parse)
+  given Codec[VehicleClass]     = EnumCodec(VehicleClass.render, VehicleClass.parse)
+  given Codec[DepreciationPace] = EnumCodec(DepreciationPace.render, DepreciationPace.parse)
+  given Codec[LiabilityKind]    = EnumCodec(LiabilityKind.render, LiabilityKind.parse)
+  given Codec[RebalanceMode]    = EnumCodec(RebalanceMode.render, RebalanceMode.parse)
 
   // ---- entities ----
   given Encoder[InvestmentAccount] = deriveEncoder

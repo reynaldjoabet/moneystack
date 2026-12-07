@@ -6,7 +6,7 @@ import moneystack.platform.{Auth, HttpSupport}
 
 import cats.effect.*
 import org.http4s.*
-import org.http4s.circe.CirceEntityCodec.*
+import moneystack.platform.JsonHelper.given
 
 /**
  * Shared plumbing for the accounting routes. `auth` resolves the caller to an

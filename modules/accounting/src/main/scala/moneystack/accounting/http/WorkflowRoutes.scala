@@ -7,7 +7,7 @@ import moneystack.accounting.service.{CashService, TradeService, WorkflowService
 import cats.effect.*
 import cats.syntax.all.*
 import org.http4s.*
-import org.http4s.circe.CirceEntityCodec.*
+import moneystack.platform.JsonHelper.given
 
 /** Drafts, document history, recurring documents, direct income/expense, transfers and reconciliation. */
 final class WorkflowRoutes[F[_]: Async](auth: Auth[F], workflow: WorkflowService[F], cash: CashService[F])

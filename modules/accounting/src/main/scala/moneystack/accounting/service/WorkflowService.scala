@@ -3,14 +3,13 @@ package moneystack.accounting.service
 import moneystack.domain.*
 import moneystack.accounting.domain.*
 import moneystack.accounting.db.{Contacts, Documents, Office}
-import moneystack.platform.Db
+import moneystack.platform.{Db, JsonHelper}
 
 import cats.data.EitherT
 import cats.effect.*
 import cats.syntax.all.*
 import io.circe.{Codec, Decoder, Encoder}
 import io.circe.generic.semiauto.deriveCodec
-import io.circe.parser.decode
 import io.circe.syntax.*
 import io.github.iltotore.iron.circe.given
 
@@ -78,9 +77,9 @@ object WorkflowService {
     given Codec[TradeService.NewLine]     = deriveCodec
     given Codec[TradeService.NewDocument] = deriveCodec
 
-    def write(d: TradeService.NewDocument): String                     = d.asJson.noSpaces
+    def write(d: TradeService.NewDocument): String                     = JsonHelper.print(d.asJson)
     def read(s: String): Either[LedgerError, TradeService.NewDocument] =
-      decode[TradeService.NewDocument](s).leftMap(e => LedgerError.InvalidDraft(e.getMessage))
+      JsonHelper.decode[TradeService.NewDocument](s).leftMap(e => LedgerError.InvalidDraft(e.getMessage))
   }
 
   def make[F[_]: Async](

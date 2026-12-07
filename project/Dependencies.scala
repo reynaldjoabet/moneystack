@@ -1,10 +1,12 @@
 object Dependencies {
 
   object Versions {
-    val iron           = "3.4.1"
-    val skunk          = "2.0.0-RC3"
-    val http4s         = "0.23.39"
-    val circe          = "0.14.17"
+    val iron   = "3.4.1"
+    val skunk  = "2.0.0-RC3"
+    val http4s = "0.23.39"
+    val circe  = "0.14.17"
+    // jsoniter-scala-circe only: it brings jsoniter-scala-core at the same version.
+    val jsoniter       = "2.45.0"
     val ce             = "3.7.1"
     val log4cats       = "2.8.0"
     val logback        = "1.6.8"

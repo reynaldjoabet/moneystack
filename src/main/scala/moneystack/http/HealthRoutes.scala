@@ -5,7 +5,7 @@ import cats.effect.syntax.all.*
 import cats.syntax.all.*
 import io.circe.syntax.*
 import org.http4s.*
-import org.http4s.circe.CirceEntityCodec.*
+import moneystack.platform.JsonHelper.given
 import org.http4s.dsl.Http4sDsl
 import skunk.Session
 import skunk.codec.all.int4

@@ -6,10 +6,9 @@ import cats.data.ValidatedNel
 import cats.Applicative
 import cats.effect.*
 import cats.syntax.all.*
-import io.circe.{Codec as JsonCodec, Decoder, Encoder}
 import io.circe.syntax.*
 import org.http4s.*
-import org.http4s.circe.CirceEntityCodec.*
+import JsonHelper.given
 import org.http4s.dsl.Http4sDsl
 
 import java.time.{LocalDate, ZoneOffset}
@@ -101,11 +100,4 @@ object HttpSupport {
         .withEntity(Map("error" -> "unauthenticated").asJson)
         .putHeaders(headers.`WWW-Authenticate`(Challenge("Bearer", "moneystack")))
     )
-}
-
-object JsonSupport {
-
-  /** A JSON string codec over an enum's keys. */
-  def enumCodec[A](render: A => String, parse: String => Either[String, A]): JsonCodec[A] =
-    JsonCodec.from(Decoder.decodeString.emap(parse), Encoder.encodeString.contramap(render))
 }

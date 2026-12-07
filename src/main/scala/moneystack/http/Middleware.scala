@@ -8,7 +8,7 @@ import cats.effect.std.UUIDGen
 import cats.syntax.all.*
 import io.circe.syntax.*
 import org.http4s.*
-import org.http4s.circe.CirceEntityCodec.*
+import moneystack.platform.JsonHelper.given
 import org.http4s.server.middleware.{CORS, EntityLimiter, Logger, RequestId, Timeout}
 import org.typelevel.ci.*
 import org.typelevel.log4cats.Logger as Log

@@ -2,10 +2,9 @@ package moneystack.budget.db
 
 import moneystack.domain.*
 import moneystack.budget.domain.*
-import moneystack.platform.{CoreCodecs, FxQuote}
+import moneystack.platform.{CoreCodecs, JsonHelper, FxQuote}
 
 import cats.syntax.all.*
-import io.circe.parser.decode
 import io.circe.syntax.*
 
 import _root_.skunk.Codec
@@ -160,7 +159,7 @@ object Codecs {
     (objectiveId *: userId *: objectiveKind *: title *: int8 *: currency *: date.opt *: title.opt *: bool *: instant).to[Objective]
 
   private def json[A: io.circe.Encoder: io.circe.Decoder]: Codec[A] =
-    text.eimap(s => decode[A](s).leftMap(_.getMessage))(_.asJson.noSpaces)
+    text.eimap(s => JsonHelper.decode[A](s).leftMap(_.getMessage))(a => JsonHelper.print(a.asJson))
 
   import RuleJson.given
 

@@ -8,7 +8,7 @@ import moneystack.accounting.service.LedgerService
 import cats.effect.*
 import cats.syntax.all.*
 import org.http4s.*
-import org.http4s.circe.CirceEntityCodec.*
+import moneystack.platform.JsonHelper.given
 
 import java.time.Instant
 
