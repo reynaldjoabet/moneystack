@@ -186,7 +186,6 @@ lazy val root = (project in file("."))
       "org.http4s"           %% "http4s-dsl"                                % Versions.http4s,
       "io.circe"             %% "circe-core"                                % Versions.circe,
       "io.circe"             %% "circe-generic"                             % Versions.circe,
-      "io.circe"             %% "circe-parser"                              % Versions.circe    % Test,
       "org.typelevel"        %% "cats-effect"                               % Versions.ce,
       "is.cir"               %% "ciris"                                     % Versions.ciris,
       "org.typelevel"        %% "log4cats-slf4j"                            % Versions.log4cats,
@@ -198,6 +197,9 @@ lazy val root = (project in file("."))
       "org.http4s"           %% "http4s-otel4s-middleware-trace-server"     % Versions.otel4sHttp4s,
       "org.http4s"           %% "http4s-otel4s-middleware-metrics"          % Versions.otel4sHttp4s,
       "io.opentelemetry"      % "opentelemetry-exporter-otlp"               % Versions.otelJava % Runtime,
-      "io.opentelemetry"      % "opentelemetry-sdk-extension-autoconfigure" % Versions.otelJava % Runtime
+      "io.opentelemetry"      % "opentelemetry-sdk-extension-autoconfigure" % Versions.otelJava % Runtime,
+      // Not called by our code (JsonHelper parses with jsoniter), but jwt-circe needs it. Declared so that it, and the
+      // jawn-parser under it, resolve at our circe version, not jwt-circe's older one (jawn 1.6.0 has CVEs).
+      "io.circe" %% "circe-parser" % Versions.circe
     ) ++ testDeps
   )
