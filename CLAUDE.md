@@ -9,15 +9,18 @@ mounts three feature modules, each with its own Postgres schema and routes.
 
 | Module | Package | What it holds |
 |---|---|---|
-| `modules/core` | `moneystack.domain` | iron refined scalar types shared by everything |
-| `modules/platform` | `moneystack.platform` | skunk codecs, `Db.txE` transactions, `HttpSupport`, FX, CSV, Flyway `Migrations` |
+| `modules/core` | `moneystack.domain` | iron refined scalar types, `User`, auth JSON, FX and CSV, shared by everything |
+| `modules/platform` | `moneystack.platform` | skunk codecs, `Db.txE` transactions, `HttpSupport` (FX and CSV live in `core`) |
 | `modules/testkit` | `moneystack.testkit` | Testcontainers Postgres + `PostgresSuite` (test-only) |
 | `modules/accounting` | `moneystack.accounting` | double-entry ledger, documents, inventory, banking, reconciliation |
 | `modules/portfolio` | `moneystack.portfolio` | investments, performance, goals, FIRE, net worth (schema `portfolio`) |
 | `modules/budget` | `moneystack.budget` | wallets, transactions, budgets, schedules, rules (schema `budget`) |
+| `modules/migrations` | `moneystack.platform` | Flyway `Migrations` and the root app's scripts (`db/migration/app`) |
+| `modules/budget-core` | `moneystack.budget` | budget domain, request/response types (`api`), JSON and migrations shared by both apps |
+| `modules/zio` | `moneystack` | the same app on ZIO + zio-http + Magnum: users/auth and budget so far |
 | root | `moneystack` | users/auth, model portfolios, subscriptions; `Main` is the only composition root |
 
-Feature modules depend on `platform` only, never on each other or on the root app. Each exposes a
+Feature modules depend on `platform` (and `budget` on `budget-core`) only, never on each other or on the root app. Each exposes a
 `XxxModule.make(pool, currency)` and `routes(auth)`; `Main` wires them.
 
 ## Commands

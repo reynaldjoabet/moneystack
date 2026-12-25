@@ -1,0 +1,8 @@
+<included>
+    <appender name="console" class="ch.qos.logback.core.ConsoleAppender">
+        <encoder>
+            <!-- %kvp: the annotations, such as requestId=... status=200 -->
+            <pattern>%d{HH:mm:ss.SSS} %-5level %logger{30} - %msg %kvp%n</pattern>
+        </encoder>
+    </appender>
+</included>

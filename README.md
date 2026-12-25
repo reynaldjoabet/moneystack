@@ -181,6 +181,21 @@ On HAProxy, keep the chart's 2560Mi memory limit: below it HAProxy can exit at s
 `gateway-access` label to an existing namespace, restart the controller: it doesn't notice the change. The
 chart's `stat` Service port is 31024, but HAProxy serves stats and metrics on 1024, so scrape the Pod's port 1024.
 
+### The ZIO app
+
+`modules/zio` is the same app on ZIO, zio-http and Magnum, so far with users and auth and the budget module. It
+reads the same environment variables, uses the same tables and migrations, and answers the same JSON on the same
+paths. Its classes have the same names and packages as the cats app's (`moneystack.budget.service.MoneyService`),
+so depend on one of the two apps, never on both, and run only one of them against a database.
+
+```sh
+DB_USER=moneystack DB_NAME=moneystack AUTH_JWT_SECRET=$(openssl rand -base64 48) sbt --client zioApp/run
+sbt --client zioApp/Docker/publishLocal   # builds moneystack-zio:latest
+```
+
+Password reset emails are kept in memory (`SandboxMailer`) and not sent; unlike the cats app's sandbox, the token
+is never logged.
+
 ## Developing
 
 ```sh
