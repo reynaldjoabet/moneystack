@@ -58,19 +58,36 @@ lazy val testDeps = Seq(
   "org.typelevel" %% "munit-cats-effect" % Versions.munitCE % Test
 )
 
-/** Refined scalar types shared by every module. */
+/**
+ * Refined scalar types, the app's domain entities and pure helpers (enum JSON codecs, FX, CSV, the auth JSON), shared
+ * by every module and by both apps.
+ */
 lazy val core = (project in file("modules/core"))
   .settings(
     commonSettings,
     name := "moneystack-core",
     libraryDependencies ++= Seq(
-      "io.github.iltotore" %% "iron" % Versions.iron
+      "io.github.iltotore" %% "iron"          % Versions.iron,
+      "io.github.iltotore" %% "iron-circe"    % Versions.iron,
+      "io.circe"           %% "circe-core"    % Versions.circe,
+      "io.circe"           %% "circe-generic" % Versions.circe
+    )
+  )
+
+/** Flyway, and the app's own migrations; each feature module keeps its scripts next to its code. Used by both apps. */
+lazy val migrations = (project in file("modules/migrations"))
+  .settings(
+    commonSettings,
+    name := "moneystack-migrations",
+    libraryDependencies ++= Seq(
+      "org.flywaydb"   % "flyway-database-postgresql" % Versions.flyway,
+      "org.postgresql" % "postgresql"                 % Versions.postgresJdbc
     )
   )
 
 /** Skunk codecs for core types, transactions, and route plumbing shared by the feature modules. */
 lazy val platform = (project in file("modules/platform"))
-  .dependsOn(core)
+  .dependsOn(core, migrations)
   .settings(
     commonSettings,
     name := "moneystack-platform",
@@ -82,9 +99,7 @@ lazy val platform = (project in file("modules/platform"))
       "org.http4s"         %% "http4s-dsl"  % Versions.http4s,
       "io.circe"           %% "circe-core"  % Versions.circe,
       // JsonHelper: jsoniter-scala reads and writes JSON text into circe's Json, replacing http4s-circe.
-      "com.github.plokhotnyuk.jsoniter-scala" %% "jsoniter-scala-circe"       % Versions.jsoniter,
-      "org.flywaydb"                           % "flyway-database-postgresql" % Versions.flyway,
-      "org.postgresql"                         % "postgresql"                 % Versions.postgresJdbc
+      "com.github.plokhotnyuk.jsoniter-scala" %% "jsoniter-scala-circe" % Versions.jsoniter
     )
   )
 
@@ -125,9 +140,25 @@ lazy val portfolio = (project in file("modules/portfolio"))
   .configs(Integration)
   .settings(commonSettings, featureModule, name := "moneystack-portfolio")
 
+/**
+ * The budget's domain, its migrations, and the request and response shapes with their JSON: everything about budgeting
+ * that doesn't depend on an effect library, shared by the cats module below and the ZIO app.
+ */
+lazy val budgetCore = (project in file("modules/budget-core"))
+  .dependsOn(core)
+  .settings(
+    commonSettings,
+    name := "moneystack-budget-core",
+    libraryDependencies ++= Seq(
+      "org.typelevel" %% "cats-core"    % Versions.cats,
+      "io.circe"      %% "circe-parser" % Versions.circe % Test,
+      "org.scalameta" %% "munit"        % Versions.munit % Test
+    )
+  )
+
 /** Personal budgeting: wallets, transactions, budgets, schedules, goals, rules (after Cashew, Expense Manager and MoneyMatter). */
 lazy val budget = (project in file("modules/budget"))
-  .dependsOn(platform, testkit % Test)
+  .dependsOn(platform, budgetCore, testkit % Test)
   .configs(Integration)
   .settings(commonSettings, featureModule, name := "moneystack-budget")
 
@@ -167,7 +198,8 @@ lazy val packagingSettings = Seq(
 
 lazy val root = (project in file("."))
   .dependsOn(core, accounting, portfolio, budget, testkit % Test)
-  .aggregate(core, platform, testkit, accounting, portfolio, budget)
+  // `zio` is built and tested with the rest, but never on this app's classpath: both apps have the same classes.
+  .aggregate(core, migrations, platform, testkit, accounting, portfolio, budgetCore, budget, zioApp)
   .configs(Integration)
   .enablePlugins(JavaAppPackaging, DockerPlugin)
   .settings(
@@ -204,4 +236,40 @@ lazy val root = (project in file("."))
       // jawn-parser under it, never fall behind our circe version when jwt-circe's does (jawn 1.6.0 has CVEs).
       "io.circe" %% "circe-parser" % Versions.circe
     ) ++ testDeps
+  )
+
+/**
+ * The same app on ZIO: zio-http, Magnum over HikariCP, ZIO's own config and logging. It shares the domain, the
+ * migrations and the JSON with the cats app and has classes of the same names, so an application depends on one of
+ * the two, never on both. So far it has users and auth, and the budget module.
+ */
+lazy val zioApp = (project in file("modules/zio"))
+  .dependsOn(core, migrations, budgetCore)
+  .configs(Integration)
+  .enablePlugins(JavaAppPackaging, DockerPlugin)
+  .settings(
+    commonSettings,
+    integrationSettings,
+    name := "moneystack-zio",
+    packagingSettings,
+    Docker / packageName := "moneystack-zio",
+    // Testcontainers removes its containers when the JVM exits: fork, so each run gets its own JVM.
+    Test / fork := true,
+    libraryDependencies ++= Seq(
+      "dev.zio"                               %% "zio"                       % Versions.zio,
+      "dev.zio"                               %% "zio-http"                  % Versions.zioHttp,
+      "dev.zio"                               %% "zio-logging-slf4j2"        % Versions.zioLogging,
+      "com.augustnagro"                       %% "magnum"                    % Versions.magnum,
+      "com.augustnagro"                       %% "magnumzio"                 % Versions.magnum,
+      "com.augustnagro"                       %% "magnumpg"                  % Versions.magnum,
+      "com.zaxxer"                             % "HikariCP"                  % Versions.hikari,
+      "com.github.plokhotnyuk.jsoniter-scala" %% "jsoniter-scala-circe"      % Versions.jsoniter,
+      "io.circe"                              %% "circe-parser"              % Versions.circe,
+      "com.github.jwt-scala"                  %% "jwt-circe"                 % Versions.jwt,
+      ("com.github.t3hnar"                    %% "scala-bcrypt"              % Versions.bcrypt).cross(CrossVersion.for3Use2_13),
+      "ch.qos.logback"                         % "logback-classic"           % Versions.logback,
+      "dev.zio"                               %% "zio-test"                  % Versions.zio            % Test,
+      "dev.zio"                               %% "zio-test-sbt"              % Versions.zio            % Test,
+      "org.testcontainers"                     % "testcontainers-postgresql" % Versions.testcontainers % Test
+    )
   )

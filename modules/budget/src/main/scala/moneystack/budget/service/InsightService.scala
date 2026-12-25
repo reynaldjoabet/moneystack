@@ -53,8 +53,7 @@ trait InsightService[F[_]] {
 
 object InsightService {
 
-  /** `netWorthMinor` sums every wallet (credit cards and loans count as they stand, usually negative). */
-  final case class Balances(asOf: LocalDate, currency: CurrencyCode, wallets: List[WalletBalance], netWorthMinor: Long)
+  export moneystack.budget.api.InsightApi.*
 
   def make[F[_]: Async](loader: Loader[F]): InsightService[F] = new InsightService[F] {
 

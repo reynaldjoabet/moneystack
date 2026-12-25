@@ -1,7 +1,5 @@
 package moneystack.platform
 
-import cats.effect.Sync
-import cats.syntax.all.*
 import org.flywaydb.core.Flyway
 import org.flywaydb.database.postgresql.PostgreSQLConfigurationExtension
 
@@ -14,9 +12,12 @@ object Migrations {
 
   final case class Target(jdbcUrl: String, user: String, password: Option[String])
 
-  /** Applies each module's pending migrations, in order; returns how many ran. */
-  def run[F[_]: Sync](target: Target, modules: List[String]): F[Int] =
-    modules.traverse(m => Sync[F].blocking(flyway(target, m).migrate().migrationsExecuted)).map(_.sum)
+  /**
+   * Applies each module's pending migrations, in order; returns how many ran. It blocks while Flyway works, so callers
+   * run it on their effect's blocking pool (`IO.blocking`, `ZIO.attemptBlocking`).
+   */
+  def run(target: Target, modules: List[String]): Int =
+    modules.map(m => flyway(target, m).migrate().migrationsExecuted).sum
 
   private def flyway(target: Target, module: String): Flyway = {
     val config = Flyway.configure()

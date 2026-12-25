@@ -10,15 +10,6 @@ import cats.syntax.all.*
 
 import java.time.LocalDate
 
-/** What the reading services need: the wallets a user can see, their transactions, categories and rates. */
-final case class Snapshot(wallets: List[Wallet], transactions: List[Transaction], categories: List[Category], fx: FxTable) {
-  val walletsById: Map[WalletId, Wallet] = wallets.map(w => w.id -> w).toMap
-
-  /** Income and spending entries in `currency`, optionally limited to some wallets. */
-  def entries(currency: CurrencyCode, only: Option[List[WalletId]] = None): Either[BudgetError, List[Entry]] =
-    Reports.entries(transactions.filter(t => only.forall(_.contains(t.walletId))), walletsById, fx, currency)
-}
-
 final class Loader[F[_]: Async](wallets: Wallets[F], catalog: Catalog[F], transactions: Transactions[F]) {
 
   /** The user's own wallets plus those shared with them. */

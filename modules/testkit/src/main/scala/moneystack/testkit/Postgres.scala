@@ -38,7 +38,7 @@ object Postgres {
   def pool(migrations: List[String]): Resource[IO, Resource[IO, Session[IO]]] =
     for {
       c    <- container
-      _    <- Resource.eval(Migrations.run[IO](Migrations.Target(c.getJdbcUrl, c.getUsername, Some(c.getPassword)), migrations))
+      _    <- Resource.eval(IO.blocking(Migrations.run(Migrations.Target(c.getJdbcUrl, c.getUsername, Some(c.getPassword)), migrations)))
       pool <- Session.Builder[IO]
         .withHost(c.getHost)
         .withPort(c.getMappedPort(5432).intValue)

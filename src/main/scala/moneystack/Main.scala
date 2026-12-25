@@ -53,7 +53,7 @@ object Main extends IOApp.Simple {
     for {
       _ <- Resource.eval(
         if (cfg.db.migrateOnStart)
-          Migrations.run[IO](cfg.db.migrationTarget, migrations).flatMap(n => logger.info(s"Applied $n migration(s)"))
+          IO.blocking(Migrations.run(cfg.db.migrationTarget, migrations)).flatMap(n => logger.info(s"Applied $n migration(s)"))
         else logger.info("Skipping migrations: DB_MIGRATE_ON_START=false")
       )
       pool     <- sessionPool(cfg.db, telemetry)

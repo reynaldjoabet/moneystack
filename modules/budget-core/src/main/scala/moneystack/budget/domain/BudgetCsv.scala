@@ -145,7 +145,7 @@ object BudgetCsv {
         t.kind.key,
         w.fold("")(x => x.name.value: String),
         major(t.amountMinor),
-        w.fold("")(x => x.currency.value: String),
+        w.fold("")(_.currency),
         t.categoryId.flatMap(categories.get).fold("")(c => c.name.value: String),
         t.payeeId.flatMap(payees.get).fold("")(p => p.name.value: String),
         t.title.value,

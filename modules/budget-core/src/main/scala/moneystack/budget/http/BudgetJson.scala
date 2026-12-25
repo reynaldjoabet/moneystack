@@ -2,7 +2,7 @@ package moneystack.budget.http
 
 import moneystack.domain.*
 import moneystack.budget.domain.*
-import moneystack.budget.service.*
+import moneystack.budget.api.*
 import moneystack.platform.FxQuote
 import moneystack.platform.EnumCodec
 
@@ -26,61 +26,61 @@ object BudgetJson {
   given Codec[ObjectiveKind]  = EnumCodec(ObjectiveKind.render, ObjectiveKind.parse)
   given Codec[Bucket]         = EnumCodec(Bucket.render, Bucket.parse)
 
-  given Encoder[Wallet]                    = deriveEncoder
-  given Encoder[MoneyService.WalletView]   = deriveEncoder
-  given Encoder[Category]                  = deriveEncoder
-  given Encoder[Payee]                     = deriveEncoder
-  given Encoder[Tag]                       = deriveEncoder
-  given Codec[Split]                       = deriveCodec
-  given Encoder[Transaction]               = deriveEncoder
-  given Encoder[Rule]                      = deriveEncoder
-  given Encoder[MoneyService.RuleRun]      = deriveEncoder
-  given Encoder[MoneyService.ImportReport] = deriveEncoder
-  given Encoder[ImportRecord]              = deriveEncoder
-  given Encoder[TrashedTransaction]        = deriveEncoder
-  given Codec[FxQuote]                     = deriveCodec
+  given Encoder[Wallet]                = deriveEncoder
+  given Encoder[MoneyApi.WalletView]   = deriveEncoder
+  given Encoder[Category]              = deriveEncoder
+  given Encoder[Payee]                 = deriveEncoder
+  given Encoder[Tag]                   = deriveEncoder
+  given Codec[Split]                   = deriveCodec
+  given Encoder[Transaction]           = deriveEncoder
+  given Encoder[Rule]                  = deriveEncoder
+  given Encoder[MoneyApi.RuleRun]      = deriveEncoder
+  given Encoder[MoneyApi.ImportReport] = deriveEncoder
+  given Encoder[ImportRecord]          = deriveEncoder
+  given Encoder[TrashedTransaction]    = deriveEncoder
+  given Codec[FxQuote]                 = deriveCodec
 
-  given Codec[CategoryLimit]                    = deriveCodec
-  given Encoder[Budget]                         = deriveEncoder
-  given Encoder[Period]                         = deriveEncoder
-  given Encoder[LimitStatus]                    = deriveEncoder
-  given Encoder[Pace]                           = deriveEncoder
-  given Encoder[BudgetStatus]                   = deriveEncoder
-  given Encoder[BudgetPeriodMark]               = deriveEncoder
-  given Encoder[TagTotal]                       = deriveEncoder
-  given Encoder[PlanService.BudgetView]         = deriveEncoder
-  given Encoder[PlanService.PeriodSpend]        = deriveEncoder
-  given Encoder[PlanService.PeriodTransactions] = deriveEncoder
-  given Encoder[ScheduledBill]                  = deriveEncoder
-  given Encoder[BudgetAverages]                 = deriveEncoder
-  given Encoder[Schedule]                       = deriveEncoder
-  given Encoder[PlanService.ScheduleView]       = deriveEncoder
-  given Encoder[PlanService.Upcoming]           = deriveEncoder
-  given Encoder[PlanService.SubscriptionCost]   = deriveEncoder
-  given Encoder[Objective]                      = deriveEncoder
-  given Encoder[ObjectiveProgress]              = deriveEncoder
+  given Codec[CategoryLimit]                = deriveCodec
+  given Encoder[Budget]                     = deriveEncoder
+  given Encoder[Period]                     = deriveEncoder
+  given Encoder[LimitStatus]                = deriveEncoder
+  given Encoder[Pace]                       = deriveEncoder
+  given Encoder[BudgetStatus]               = deriveEncoder
+  given Encoder[BudgetPeriodMark]           = deriveEncoder
+  given Encoder[TagTotal]                   = deriveEncoder
+  given Encoder[PlanApi.BudgetView]         = deriveEncoder
+  given Encoder[PlanApi.PeriodSpend]        = deriveEncoder
+  given Encoder[PlanApi.PeriodTransactions] = deriveEncoder
+  given Encoder[ScheduledBill]              = deriveEncoder
+  given Encoder[BudgetAverages]             = deriveEncoder
+  given Encoder[Schedule]                   = deriveEncoder
+  given Encoder[PlanApi.ScheduleView]       = deriveEncoder
+  given Encoder[PlanApi.Upcoming]           = deriveEncoder
+  given Encoder[PlanApi.SubscriptionCost]   = deriveEncoder
+  given Encoder[Objective]                  = deriveEncoder
+  given Encoder[ObjectiveProgress]          = deriveEncoder
 
-  given Encoder[Summary]                 = deriveEncoder
-  given Encoder[CategoryTotal]           = deriveEncoder
-  given Encoder[TrendPoint]              = deriveEncoder
-  given Encoder[CategoryChange]          = deriveEncoder
-  given Encoder[FlowLink]                = deriveEncoder
-  given Encoder[WalletBalance]           = deriveEncoder
-  given Encoder[InsightService.Balances] = deriveEncoder
-  given Encoder[Streak]                  = deriveEncoder
-  given Encoder[Recap]                   = Encoder.instance { r =>
+  given Encoder[Summary]             = deriveEncoder
+  given Encoder[CategoryTotal]       = deriveEncoder
+  given Encoder[TrendPoint]          = deriveEncoder
+  given Encoder[CategoryChange]      = deriveEncoder
+  given Encoder[FlowLink]            = deriveEncoder
+  given Encoder[WalletBalance]       = deriveEncoder
+  given Encoder[InsightApi.Balances] = deriveEncoder
+  given Encoder[Streak]              = deriveEncoder
+  given Encoder[Recap]               = Encoder.instance { r =>
     deriveEncoder[Recap].apply(r).deepMerge(Json.obj("month" -> r.month.toString.asJson))
   }
   given Encoder[(LocalDate, Long)] = Encoder.instance { case (d, v) => Json.obj("date" -> d.asJson, "balanceMinor" -> v.asJson) }
 
-  given Decoder[MoneyService.NewWallet]      = deriveDecoder
-  given Decoder[MoneyService.NewCategory]    = deriveDecoder
-  given Decoder[MoneyService.NewPayee]       = deriveDecoder
-  given Decoder[MoneyService.NewTransaction] = deriveDecoder
-  given Decoder[MoneyService.NewRule]        = deriveDecoder
-  given Decoder[PlanService.NewBudget]       = deriveDecoder
-  given Decoder[PlanService.NewSchedule]     = deriveDecoder
-  given Decoder[PlanService.NewObjective]    = deriveDecoder
+  given Decoder[MoneyApi.NewWallet]      = deriveDecoder
+  given Decoder[MoneyApi.NewCategory]    = deriveDecoder
+  given Decoder[MoneyApi.NewPayee]       = deriveDecoder
+  given Decoder[MoneyApi.NewTransaction] = deriveDecoder
+  given Decoder[MoneyApi.NewRule]        = deriveDecoder
+  given Decoder[PlanApi.NewBudget]       = deriveDecoder
+  given Decoder[PlanApi.NewSchedule]     = deriveDecoder
+  given Decoder[PlanApi.NewObjective]    = deriveDecoder
 
   final case class ExcludeFromStatsBody(ids: List[TransactionId], excluded: Boolean)
   given Decoder[ExcludeFromStatsBody] = deriveDecoder
