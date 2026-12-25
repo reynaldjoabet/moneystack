@@ -66,18 +66,13 @@ object Journals {
         s.prepare(Q.lockForShare).flatMap(_.unique(skunk.Void)).flatMap {
           case Some(l) if l.locks(e.header.date) => Concurrent[F].pure(Outcome.Locked(l))
           case _                                 =>
-            s.prepare(Q.insertHeader).flatMap(_.option(e.header)).flatMap {
-              case Some(_) =>
+            // One statement answers both cases: our new id, or the id already posted for this source.
+            s.prepare(Q.insertHeader).flatMap(_.unique(e.header)).flatMap {
+              case (_, true) =>
                 s.prepare(Q.insertLine)
                   .flatMap(pc => e.lines.traverse_(l => pc.execute((e.header.id, l))))
                   .as(Outcome.Posted(e))
-              case None =>
-                e.header.sourceId match {
-                  case Some(sid) => s.prepare(Q.bySource).flatMap(_.unique((e.header.source, sid))).map(Outcome.Duplicate(_))
-                  case None      => Concurrent[F].raiseError(new IllegalStateException(
-                      s"journal entry ${e.header.id.value} conflicted without a source id"
-                    ))
-                }
+              case (existing, false) => Concurrent[F].pure(Outcome.Duplicate(existing))
             }
         }
 
@@ -132,10 +127,11 @@ object Journals {
     private val lineCols =
       sql"line_no, account_id, side, amount_minor, base_amount_minor, contact_id"
 
-    val insertHeader: Query[JournalHeader, JournalEntryId] =
+    /** The entry's id and true, or, when this source was already posted, that entry's id and false (PostgreSQL 19). */
+    val insertHeader: Query[JournalHeader, (JournalEntryId, Boolean)] =
       sql"""INSERT INTO journal_entries ($headerCols) VALUES ${headerC.values}
-            ON CONFLICT (source, source_id) DO NOTHING
-            RETURNING id""".query(entryIdC)
+            ON CONFLICT (source, source_id) DO SELECT
+            RETURNING id, old.id IS NULL""".query(entryIdC *: skunk.codec.all.bool)
 
     val insertLine: Command[(JournalEntryId, PostedLine)] =
       sql"""INSERT INTO journal_lines (entry_id, $lineCols) VALUES ($entryIdC, $lineC)""".command

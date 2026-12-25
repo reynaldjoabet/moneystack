@@ -1,6 +1,7 @@
 package moneystack.accounting.db
 
 import moneystack.accounting.domain.*
+import moneystack.platform.Db
 
 import cats.effect.*
 import cats.syntax.all.*
@@ -42,7 +43,7 @@ object Settlements {
         pool.use(_.prepare(Q.list).flatMap(_.stream((kind, from, to, limit), 64).compile.toList))
 
       def markVoided(s: Session[F], id: SettlementId, on: LocalDate): F[Unit] =
-        s.prepare(Q.markVoided).flatMap(_.execute((on, id))).void
+        s.prepare(Q.markVoided).flatMap(_.execute((on, id))).flatMap(Db.expectOne[F])
 
       private def load(s: Session[F], q: Query[SettlementId, Settlement], id: SettlementId): F[Option[SettlementDetails]] =
         s.prepare(q).flatMap(_.option(id)).flatMap {
@@ -69,7 +70,7 @@ object Settlements {
       sql"SELECT $cols FROM settlements WHERE id = $settlementIdC".query(settlementC)
 
     val byIdForUpdate: Query[SettlementId, Settlement] =
-      sql"SELECT $cols FROM settlements WHERE id = $settlementIdC FOR UPDATE".query(settlementC)
+      sql"SELECT $cols FROM settlements WHERE id = $settlementIdC FOR NO KEY UPDATE".query(settlementC)
 
     val allocations: Query[SettlementId, Allocation] =
       sql"SELECT $allocationCols FROM settlement_allocations WHERE settlement_id = $settlementIdC".query(allocationC)

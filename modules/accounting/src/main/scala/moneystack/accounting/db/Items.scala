@@ -1,6 +1,7 @@
 package moneystack.accounting.db
 
 import moneystack.accounting.domain.*
+import moneystack.platform.Db
 
 import cats.effect.*
 import cats.syntax.all.*
@@ -67,7 +68,7 @@ object Items {
       def move(s: Session[F], m: InventoryMove, after: Stock): F[Unit] =
         for {
           _ <- s.prepare(Q.insertMove).flatMap(_.execute(m))
-          _ <- s.prepare(Q.setStock).flatMap(_.execute(after))
+          _ <- s.prepare(Q.setStock).flatMap(_.execute(after)).flatMap(Db.expectOne[F])
         } yield ()
 
       def movesFor(s: Session[F], source: JournalSource, sourceId: UUID): F[List[InventoryMove]] =
@@ -102,7 +103,7 @@ object Items {
       sql"UPDATE items SET active = $bool WHERE id = $itemIdC RETURNING $cols".query(itemC)
 
     val stockForUpdate: Query[ItemId, Stock] =
-      sql"SELECT item_id, quantity, value_minor FROM item_stock WHERE item_id = $itemIdC FOR UPDATE".query(stockC)
+      sql"SELECT item_id, quantity, value_minor FROM item_stock WHERE item_id = $itemIdC FOR NO KEY UPDATE".query(stockC)
 
     val setStock: Command[Stock] =
       sql"UPDATE item_stock SET quantity = ${Codecs.decimal}, value_minor = ${skunk.codec.all.int8} WHERE item_id = $itemIdC"

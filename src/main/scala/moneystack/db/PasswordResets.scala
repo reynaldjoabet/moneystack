@@ -33,12 +33,14 @@ object PasswordResets {
     def create(user: UserId, tokenHash: String, expiresAt: Instant, now: Instant, cooldown: FiniteDuration): F[Boolean] =
       pool.use(s =>
         s.transaction.use { _ =>
-          s.prepare(Q.recent).flatMap(_.unique((user, now.minusMillis(cooldown.toMillis)))).flatMap {
-            case n if n > 0 => Concurrent[F].pure(false)
-            case _          =>
-              s.prepare(Q.clear).flatMap(_.execute((user, now))) *>
-                s.prepare(Q.insert).flatMap(_.execute((tokenHash, user, expiresAt, now))).as(true)
-          }
+          // Lock the user first: two requests at once would otherwise both see no recent token, and both send one.
+          s.prepare(Q.lockUser).flatMap(_.option(user)) *>
+            s.prepare(Q.recent).flatMap(_.unique((user, now.minusMillis(cooldown.toMillis)))).flatMap {
+              case n if n > 0 => Concurrent[F].pure(false)
+              case _          =>
+                s.prepare(Q.clear).flatMap(_.execute((user, now))) *>
+                  s.prepare(Q.insert).flatMap(_.execute((tokenHash, user, expiresAt, now))).as(true)
+            }
         }
       )
 
@@ -47,6 +49,9 @@ object PasswordResets {
   }
 
   private object Q {
+
+    val lockUser: Query[UserId, UserId] =
+      sql"SELECT id FROM users WHERE id = ${Codecs.userId} FOR NO KEY UPDATE".query(Codecs.userId)
 
     val clear: Command[(UserId, Instant)] =
       sql"DELETE FROM password_resets WHERE user_id = ${Codecs.userId} OR expires_at < $at".command

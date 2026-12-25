@@ -1,6 +1,7 @@
 package moneystack.accounting.db
 
 import moneystack.accounting.domain.*
+import moneystack.platform.Db
 
 import cats.effect.*
 import cats.syntax.all.*
@@ -74,10 +75,10 @@ object Banking {
         s.prepare(Q.txForUpdate).flatMap(_.option(id))
 
       def update(s: Session[F], tx: BankTransaction): F[Unit] =
-        s.prepare(Q.updateTx).flatMap(_.execute(tx)).void
+        s.prepare(Q.updateTx).flatMap(_.execute(tx)).flatMap(Db.expectOne[F])
 
       def setRule(id: BankTransactionId, rule: Option[BankRuleId]): F[Unit] =
-        pool.use(_.prepare(Q.setRule).flatMap(_.execute((rule, id)))).void
+        pool.use(_.prepare(Q.setRule).flatMap(_.execute((rule, id))).flatMap(Db.expectOne[F]))
     }
 
   private object Q {
@@ -116,7 +117,7 @@ object Banking {
             ORDER BY tx_date DESC, created_at DESC LIMIT $int4""".query(txC)
 
     val txForUpdate: Query[BankTransactionId, BankTransaction] =
-      sql"SELECT $txCols FROM bank_transactions WHERE id = $txIdC FOR UPDATE".query(txC)
+      sql"SELECT $txCols FROM bank_transactions WHERE id = $txIdC FOR NO KEY UPDATE".query(txC)
 
     val updateTx: Command[BankTransaction] =
       sql"""UPDATE bank_transactions

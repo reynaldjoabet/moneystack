@@ -46,6 +46,8 @@ trait Transactions[F[_]] {
 
   /** Deletes `t`, if it is in one of `wallets`, and keeps a copy in its owner's trash. */
   def trash(t: Transaction, wallets: List[WalletId], at: Instant): F[Boolean]
+
+  /** The owner's most recently deleted transactions, at most `Transactions.TrashLimit`. */
   def trashed(owner: UserId): F[List[TrashedTransaction]]
   def trashedOne(owner: UserId, id: TransactionId): F[Option[TrashedTransaction]]
 
@@ -63,6 +65,9 @@ object Transactions {
     userId as userIdC, walletId as walletIdC
   }
   import skunk.codec.all.{bool, date, int4, int8, varchar}
+
+  /** Most trashed transactions listed. */
+  val TrashLimit = 500
 
   def make[F[_]: Concurrent](pool: Resource[F, Session[F]]): Transactions[F] = new Transactions[F] {
 
@@ -250,7 +255,8 @@ object Transactions {
     private val trashCols = sql"data::text, deleted_at"
 
     val trashed: Query[UserId, TrashedTransaction] =
-      sql"SELECT $trashCols FROM budget.transaction_trash WHERE owner_id = $userIdC ORDER BY deleted_at DESC".query(trashedC)
+      sql"""SELECT $trashCols FROM budget.transaction_trash WHERE owner_id = $userIdC
+            ORDER BY deleted_at DESC, id LIMIT #${TrashLimit.toString}""".query(trashedC)
 
     val trashedOne: Query[(UserId, TransactionId), TrashedTransaction] =
       sql"SELECT $trashCols FROM budget.transaction_trash WHERE owner_id = $userIdC AND id = $txIdC".query(trashedC)

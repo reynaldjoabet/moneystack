@@ -1,6 +1,7 @@
 package moneystack.accounting.db
 
 import moneystack.accounting.domain.*
+import moneystack.platform.Db
 
 import cats.effect.*
 import cats.syntax.all.*
@@ -72,7 +73,7 @@ object Documents {
         pool.use(_.prepare(Q.list).flatMap(_.stream((kind, from, to, contact, contact, limit), 64).compile.toList))
 
       def markVoided(s: Session[F], id: DocumentId, on: LocalDate): F[Unit] =
-        s.prepare(Q.markVoided).flatMap(_.execute((on, id))).void
+        s.prepare(Q.markVoided).flatMap(_.execute((on, id))).flatMap(Db.expectOne[F])
 
       def openItems(kind: DocumentKind, asOf: LocalDate): F[List[OpenItem]] =
         pool.use(_.prepare(Q.openItems).flatMap(_.stream((kind, asOf), 256).compile.toList))
@@ -105,7 +106,7 @@ object Documents {
       sql"SELECT $cols FROM documents WHERE id = $documentIdC".query(documentC)
 
     val byIdForUpdate: Query[DocumentId, Document] =
-      sql"SELECT $cols FROM documents WHERE id = $documentIdC FOR UPDATE".query(documentC)
+      sql"SELECT $cols FROM documents WHERE id = $documentIdC FOR NO KEY UPDATE".query(documentC)
 
     val lines: Query[DocumentId, DocumentLine] =
       sql"SELECT $lineCols FROM document_lines WHERE document_id = $documentIdC ORDER BY line_no".query(lineC)

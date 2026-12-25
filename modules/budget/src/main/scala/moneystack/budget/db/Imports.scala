@@ -81,6 +81,7 @@ object Imports {
             FROM budget.imports i WHERE i.owner_id = $userIdC ORDER BY i.created_at DESC LIMIT #${ListLimit.toString}""".query(recordC)
 
     val lock: Query[(ImportId, UserId), ImportId] =
+      // FOR UPDATE, not FOR NO KEY UPDATE: the undo deletes this row.
       sql"SELECT id FROM budget.imports WHERE id = $importIdC AND owner_id = $userIdC FOR UPDATE".query(importIdC)
 
     /** The import's wallet is checked too, though its owner is the import's owner already. */
