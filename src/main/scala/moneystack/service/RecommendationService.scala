@@ -49,7 +49,7 @@ object RecommendationService {
       send.handleErrorWith(e => logger.warn(e)(s"could not $what"))
 
     private def notifyFollowers(r: Recommendation): F[Unit] = {
-      val title = Title.assume(s"New ${r.action.toString.toLowerCase} signal: ${r.ticker.value}")
+      val title = Title.assume(s"New ${r.action.toString.toLowerCase} signal: ${r.ticker}")
       val text  = s"${title.value}\n${r.rationale.value}"
       portfolios.followers(r.modelPortfolioId).flatMap { followers =>
         followers.parTraverseN(Parallelism) { case (user, chat) =>

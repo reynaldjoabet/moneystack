@@ -54,6 +54,8 @@ the `Pure` constraint, which accepts any value: they are just separate types.
 ## Which one to use
 
 - **Bounded (`<: String`, `RefinedSubtype`):** values you read as strings freely, where only creation
-  must be controlled: ids, emails, tickers, currency codes.
-- **Unbounded (plain opaque, `RefinedType`):** values that would be a mistake to use as raw strings,
-  like `PasswordHash` or tokens, so they can't reach a log line without an explicit `.value`.
+  must be controlled. Here: `Email` and `Ticker`.
+- **Unbounded (plain opaque, `RefinedType`):** values that would be a mistake to use as raw values.
+  `PasswordHash` and tokens, so they can't reach a log line without an explicit `.value`; ids, which
+  are only carried around, and passing the wrong one is expensive; amounts, so `amount + quantity`
+  doesn't compile.

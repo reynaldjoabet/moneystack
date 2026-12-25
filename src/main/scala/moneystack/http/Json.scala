@@ -40,7 +40,7 @@ object Json {
   given Encoder[User] = Encoder.instance { u =>
     io.circe.Json.obj(
       "id"          -> Encoder.encodeString.apply(u.id.value.toString),
-      "email"       -> Encoder.encodeString.apply(u.email.value),
+      "email"       -> Encoder.encodeString.apply(u.email),
       "displayName" -> Encoder.encodeString.apply(u.displayName.value),
       "role"        -> Encoder[Role].apply(u.role),
       "locale"      -> Encoder[Locale].apply(u.locale),

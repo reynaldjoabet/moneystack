@@ -50,7 +50,7 @@ object AlertId extends RefinedType[UUID, Pure] {}
 
 type EmailConstraint = Not[Blank] & MaxLength[254] & Match["""^[^@\s]+@[^@\s]+\.[^@\s]+$"""]
 type Email           = Email.T
-object Email extends RefinedType[String, EmailConstraint] {}
+object Email extends RefinedSubtype[String, EmailConstraint] {}
 
 type DisplayName = DisplayName.T
 object DisplayName extends RefinedType[String, Not[Blank] & MaxLength[120]] {}
@@ -66,7 +66,7 @@ object TelegramChatId extends RefinedType[Long, Pure] {}
 
 /** Ticker symbol: 1..10 uppercase letters/digits/dots (e.g. BRK.B). */
 type Ticker = Ticker.T
-object Ticker extends RefinedType[String, Match["^[A-Z][A-Z0-9.]{0,9}$"]] {}
+object Ticker extends RefinedSubtype[String, Match["^[A-Z][A-Z0-9.]{0,9}$"]] {}
 
 /** ISIN (12 chars: 2 letters + 9 alphanumerics + 1 check digit). */
 type Isin = Isin.T
