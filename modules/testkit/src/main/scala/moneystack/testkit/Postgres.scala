@@ -19,8 +19,13 @@ object Postgres {
   private given TracerProvider[IO] = TracerProvider.noop[IO]
   private given MeterProvider[IO]  = MeterProvider.noop[IO]
 
-  /** The oldest version the app supports, unless `MONEYSTACK_TEST_POSTGRES` names another image (CI also runs 19). */
-  val image: String = sys.env.getOrElse("MONEYSTACK_TEST_POSTGRES", "postgres:18-alpine")
+  /** The version production runs, pinned like docker-compose.yml's (keep the two equal), unless `MONEYSTACK_TEST_POSTGRES`
+    * names another image.
+    */
+  val image: String = sys.env.getOrElse(
+    "MONEYSTACK_TEST_POSTGRES",
+    "postgres:19-alpine@sha256:6b82e2d3451fb17269ec8993e3aaad8e02f8d729c8c207a0a3cb83a3e938b6b8"
+  )
 
   private val container: Resource[IO, PostgreSQLContainer] =
     Resource.make(IO.blocking {

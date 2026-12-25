@@ -145,7 +145,9 @@ lazy val packagingSettings = Seq(
     "-J-XX:+ExitOnOutOfMemoryError",
     "-J--sun-misc-unsafe-memory-access=allow"
   ),
-  dockerBaseImage    := "eclipse-temurin:25-jre-noble",
+  // Pinned by digest. Dependabot doesn't read build.sbt: when it bumps docker-compose.yml, look up the current digest
+  // too (`docker buildx imagetools inspect eclipse-temurin:25-jre-noble`).
+  dockerBaseImage    := "eclipse-temurin:25-jre-noble@sha256:e1f573688f5faf6da5726c0edc3a52bfd8b160f512532ba3aa5a37a79d5c9ffb",
   dockerExposedPorts := Seq(8080),
   // The base image is rebuilt only every few weeks, so apply the distribution's security updates on top of it;
   // otherwise CI's image scan fails on vulnerabilities Ubuntu has already fixed. (`USER root` in the final stage.)
@@ -199,7 +201,7 @@ lazy val root = (project in file("."))
       "io.opentelemetry"      % "opentelemetry-exporter-otlp"               % Versions.otelJava % Runtime,
       "io.opentelemetry"      % "opentelemetry-sdk-extension-autoconfigure" % Versions.otelJava % Runtime,
       // Not called by our code (JsonHelper parses with jsoniter), but jwt-circe needs it. Declared so that it, and the
-      // jawn-parser under it, resolve at our circe version, not jwt-circe's older one (jawn 1.6.0 has CVEs).
+      // jawn-parser under it, never fall behind our circe version when jwt-circe's does (jawn 1.6.0 has CVEs).
       "io.circe" %% "circe-parser" % Versions.circe
     ) ++ testDeps
   )

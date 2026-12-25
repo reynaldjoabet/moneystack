@@ -17,11 +17,11 @@ object Dependencies {
     val flyway         = "13.15.0"
     val postgresJdbc   = "42.7.15"
     val ciris          = "3.15.2"
-    val jwt            = "12.0.1"
-    val otel4s         = "1.2.0"
-    val otel4sHttp4s   = "0.20.0"
-    // The OpenTelemetry Java exporter; at least the SDK otel4s-oteljava is built against (1.68.0).
-    val otelJava = "1.68.0"
+    val jwt            = "12.2.1"
+    val otel4s         = "1.3.0"
+    val otel4sHttp4s   = "0.20.1"
+    // The OpenTelemetry Java exporter; at least the SDK otel4s-oteljava is built against (1.69.0).
+    val otelJava = "1.69.1"
   }
 
 }
