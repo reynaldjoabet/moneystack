@@ -78,10 +78,10 @@ object Exchange extends RefinedType[String, Not[Blank] & MaxLength[16]] {}
 
 /** ISO-4217 currency code. */
 type CurrencyCode = CurrencyCode.T
-object CurrencyCode extends RefinedType[String, Match["^[A-Z]{3}$"]] {
-  val USD: CurrencyCode = CurrencyCode.applyUnsafe("USD")
-  val EUR: CurrencyCode = CurrencyCode.applyUnsafe("EUR")
-  val GBP: CurrencyCode = CurrencyCode.applyUnsafe("GBP")
+object CurrencyCode extends RefinedSubtype[String, Match["^[A-Z]{3}$"]] {
+  val USD: CurrencyCode = CurrencyCode("USD")
+  val EUR: CurrencyCode = CurrencyCode("EUR")
+  val GBP: CurrencyCode = CurrencyCode("GBP")
 }
 
 // ---------- Money & quantitative scalars ----------

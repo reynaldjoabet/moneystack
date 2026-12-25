@@ -32,7 +32,7 @@ final case class ImportRow(
       unitPrice.fold("")(_.bigDecimal.stripTrailingZeros.toPlainString),
       amount.fold("")(_.bigDecimal.stripTrailingZeros.toPlainString),
       fee.bigDecimal.stripTrailingZeros.toPlainString,
-      currency.value
+      currency
     ).mkString("|")
     MessageDigest.getInstance("SHA-256").digest(raw.getBytes(UTF_8)).map("%02x".format(_)).mkString
   }

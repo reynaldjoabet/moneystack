@@ -61,7 +61,7 @@ object Analytics {
     val parts   = holdings.flatMap { h =>
       taxonomy match {
         case AssetKindTaxonomy => List(h.kind.key -> h.marketValueBase)
-        case CurrencyTaxonomy  => List(h.currency.value -> h.marketValueBase)
+        case CurrencyTaxonomy  => List((h.currency: String) -> h.marketValueBase)
         case _                 =>
           val cs     = byAsset.getOrElse(h.assetId, Nil)
           val shares = cs.map(c => c.category.value -> h.marketValueBase * c.weightBps.value / 10_000)
