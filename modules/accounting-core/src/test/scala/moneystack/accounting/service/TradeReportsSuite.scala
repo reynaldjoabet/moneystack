@@ -41,7 +41,7 @@ class TradeReportsSuite extends munit.FunSuite {
     val report = TradeReports.aging(DocumentKind.Invoice, asOf, usd, List(zed, acme), items)
 
     def v(a: AmountMinor): Long = a.value
-    assertEquals(report.rows.map(_.name.value: String), List("Acme", "Zed"))
+    assertEquals(report.rows.map(_.name: String), List("Acme", "Zed"))
     val t = report.totals
     assertEquals(
       List(t.currentMinor, t.days1To30Minor, t.days31To60Minor, t.days61To90Minor, t.over90Minor).map(v),

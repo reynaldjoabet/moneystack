@@ -235,7 +235,7 @@ object PortfolioService {
             case (Some(a), _)    => EitherT.rightT[F, PortfolioError](Option(a))
             case (None, Some(s)) => EitherT.fromOptionF(
                 market.assetBySymbol(s),
-                PortfolioError.InvalidActivity(s"unknown symbol ${s.value}"): PortfolioError
+                PortfolioError.InvalidActivity(s"unknown symbol ${s}"): PortfolioError
               ).map(a => Option(a.id))
             case (None, None) => EitherT.rightT[F, PortfolioError](Option.empty[AssetId])
           }
@@ -318,16 +318,16 @@ object PortfolioService {
           missing = symbols.filterNot(s => known.exists(_.symbol == s._1))
           now     <- lift(Async[F].delay(Instant.now()))
           created <- if (dryRun) EitherT.rightT[F, PortfolioError](missing.map { case (s, c) =>
-            Asset(AssetId.assume(UUID.nameUUIDFromBytes(s.value.getBytes)), s, Title.assume(s.value), AssetKind.Other, c, now)
+            Asset(AssetId.assume(UUID.nameUUIDFromBytes(s.getBytes)), s, Title.assume(s), AssetKind.Other, c, now)
           })
-          else missing.traverse { case (s, c) => EitherT(createAsset(NewAsset(s, Title.assume(s.value), AssetKind.Other, c))) }
-          bySymbol = (known ++ created).map(a => (a.symbol.value: String) -> a.id).toMap
+          else missing.traverse { case (s, c) => EitherT(createAsset(NewAsset(s, Title.assume(s), AssetKind.Other, c))) }
+          bySymbol = (known ++ created).map(a => (a.symbol: String) -> a.id).toMap
           rows <- lift(parsed.rows.traverse(r =>
             Async[F].delay(ActivityId.assume(UUID.randomUUID())).map { id =>
               Activity(
                 id,
                 account,
-                r.symbol.flatMap(s => bySymbol.get(s.value)),
+                r.symbol.flatMap(s => bySymbol.get(s)),
                 r.kind,
                 r.date,
                 r.quantity,
@@ -457,7 +457,7 @@ object PortfolioService {
         slices(owner, taxonomy, asOf, base).value
 
       def setTargets(owner: UserId, taxonomy: Taxonomy, targets: List[(Title, Bps)]): F[Either[PortfolioError, List[AllocationTarget]]] =
-        Analytics.validateTargets(targets.map { case (c, w) => (c.value: String) -> (w.value: Int) }) match {
+        Analytics.validateTargets(targets.map { case (c, w) => (c: String) -> (w.value: Int) }) match {
           case Left(e)  => Async[F].pure(Left(e))
           case Right(_) =>
             targets.traverse { case (c, w) => Async[F].delay(AllocationTarget(TargetId.assume(UUID.randomUUID()), owner, taxonomy, c, w)) }

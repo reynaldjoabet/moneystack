@@ -145,7 +145,7 @@ object BankRules {
 
   private def holds(c: RuleCondition, tx: BankTransaction): Boolean = c.field match {
     case RuleField.Description =>
-      val text  = tx.description.value.toLowerCase
+      val text  = tx.description.toLowerCase
       val value = c.value.toLowerCase
       c.operator match {
         case RuleOperator.Contains   => text.contains(value)

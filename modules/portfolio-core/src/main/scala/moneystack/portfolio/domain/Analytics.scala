@@ -64,7 +64,7 @@ object Analytics {
         case CurrencyTaxonomy  => List((h.currency: String) -> h.marketValueBase)
         case _                 =>
           val cs     = byAsset.getOrElse(h.assetId, Nil)
-          val shares = cs.map(c => c.category.value -> h.marketValueBase * c.weightBps.value / 10_000)
+          val shares = cs.map(c => c.category -> h.marketValueBase * c.weightBps.value / 10_000)
           val rest   = h.marketValueBase - shares.map(_._2).sum
           if (rest > 0) shares :+ (Unclassified -> rest) else shares
       }
@@ -85,7 +85,7 @@ object Analytics {
   def drift(slices: List[Slice], targets: List[AllocationTarget]): List[DriftRow] = {
     val total  = slices.map(_.value).sum
     val actual = slices.map(s => s.category -> s.value).toMap
-    val wanted = targets.map(t => (t.category.value: String) -> BigDecimal(t.weightBps.value) / 100).toMap
+    val wanted = targets.map(t => (t.category: String) -> BigDecimal(t.weightBps.value) / 100).toMap
     (actual.keySet ++ wanted.keySet).toList.sorted.map { c =>
       val a = pct(actual.getOrElse(c, BigDecimal(0)), total)
       val t = wanted.getOrElse(c, BigDecimal(0)).setScale(4)
@@ -96,7 +96,7 @@ object Analytics {
   def rebalance(slices: List[Slice], targets: List[AllocationTarget], newCash: BigDecimal, mode: RebalanceMode): List[RebalanceRow] = {
     val current: Map[String, BigDecimal] = slices.map(s => s.category -> s.value).toMap
     val total                            = current.values.sum + newCash
-    val goal                             = targets.map(t => (t.category.value: String) -> total * t.weightBps.value / 10_000).toMap
+    val goal                             = targets.map(t => (t.category: String) -> total * t.weightBps.value / 10_000).toMap
     val cats                             = (current.keySet ++ goal.keySet).toList.sorted
     mode match {
       case RebalanceMode.Full =>

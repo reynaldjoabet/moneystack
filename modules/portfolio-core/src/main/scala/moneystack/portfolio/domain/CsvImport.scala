@@ -27,7 +27,7 @@ final case class ImportRow(
       account.value.toString,
       date.toString,
       kind.key,
-      symbol.fold("")(_.value),
+      symbol.fold("")(identity),
       quantity.fold("")(_.bigDecimal.stripTrailingZeros.toPlainString),
       unitPrice.fold("")(_.bigDecimal.stripTrailingZeros.toPlainString),
       amount.fold("")(_.bigDecimal.stripTrailingZeros.toPlainString),

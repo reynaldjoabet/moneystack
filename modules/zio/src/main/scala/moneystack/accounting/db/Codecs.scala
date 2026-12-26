@@ -38,7 +38,7 @@ object Codecs {
 
   // ---- accounting scalars ----
   given accountCode: DbCodec[AccountCode]   = CoreCodecs.checked(DbCodec[String], AccountCode.either, _.value)
-  given journalRef: DbCodec[JournalRef]     = CoreCodecs.checked(DbCodec[String], JournalRef.either, _.value)
+  given journalRef: DbCodec[JournalRef]     = CoreCodecs.checked(DbCodec[String], JournalRef.either, identity)
   given taxCode: DbCodec[TaxCode]           = CoreCodecs.checked(DbCodec[String], TaxCode.either, _.value)
   given sku: DbCodec[Sku]                   = CoreCodecs.checked(DbCodec[String], Sku.either, _.value)
   given exchangeRate: DbCodec[ExchangeRate] = CoreCodecs.checked(DbCodec[BigDecimal], ExchangeRate.positive, _.value)

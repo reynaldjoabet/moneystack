@@ -69,7 +69,7 @@ final class MoneyService(walletRepo: Wallets, catalog: Catalog, txRepo: Transact
       for {
         _ <- check(
           !cs.exists(c => c.kind == b.kind && c.name == b.name),
-          BudgetError.Invalid(s"a ${b.kind.key} category named ${b.name.value} exists")
+          BudgetError.Invalid(s"a ${b.kind.key} category named ${b.name} exists")
         )
         _ <- ZIO.foreachDiscard(b.parentId) { pid =>
           found(cs.find(_.id == pid), BudgetError.CategoryNotFound(pid)).flatMap(p =>
@@ -90,7 +90,7 @@ final class MoneyService(walletRepo: Wallets, catalog: Catalog, txRepo: Transact
   def createPayee(owner: UserId, b: NewPayee): IO[BudgetError, Payee] =
     catalog.payees(owner).zip(catalog.categories(owner)).flatMap { (ps, cs) =>
       for {
-        _ <- check(!ps.exists(_.name == b.name), BudgetError.Invalid(s"payee ${b.name.value} exists"))
+        _ <- check(!ps.exists(_.name == b.name), BudgetError.Invalid(s"payee ${b.name} exists"))
         _ <- ZIO.foreachDiscard(b.defaultCategoryId)(id => found(cs.find(_.id == id), BudgetError.CategoryNotFound(id)))
         _ <- check(
           b.aliases.forall(_.forall(a => a.trim.nonEmpty && a.length <= 200)),
@@ -129,8 +129,8 @@ final class MoneyService(walletRepo: Wallets, catalog: Catalog, txRepo: Transact
       txRepo.between(ids, f.from, f.to).map(_.filter { t =>
         f.category.forall(c => t.categoryId.contains(c) || t.splits.exists(_.categoryId == c)) &&
         f.search.forall(q =>
-          (t.title.value: String).toLowerCase.contains(q.toLowerCase) ||
-            t.note.exists(n => (n.value: String).toLowerCase.contains(q.toLowerCase))
+          t.title.toLowerCase.contains(q.toLowerCase) ||
+            t.note.exists(n => n.toLowerCase.contains(q.toLowerCase))
         )
       }.sortBy(t => (t.date, t.createdAt)).reverse.take(f.limit))
     }
@@ -155,7 +155,7 @@ final class MoneyService(walletRepo: Wallets, catalog: Catalog, txRepo: Transact
       catKind = if (b.kind == TxKind.Income) CategoryKind.Income else CategoryKind.Expense
       _ <- ZIO.foreachDiscard(b.categoryId.toList ++ splits.map(_.categoryId)) { cid =>
         found(cs.find(_.id == cid), BudgetError.CategoryNotFound(cid)).flatMap(c =>
-          check(b.kind != TxKind.Transfer && c.kind == catKind, BudgetError.Invalid(s"category ${c.name.value} is for ${c.kind.key}"))
+          check(b.kind != TxKind.Transfer && c.kind == catKind, BudgetError.Invalid(s"category ${c.name} is for ${c.kind.key}"))
         )
       }
       _ <- check(
@@ -191,7 +191,7 @@ final class MoneyService(walletRepo: Wallets, catalog: Catalog, txRepo: Transact
       }
       rules <- plans.rules(owner)
     } yield {
-      val payee         = b.payeeId.orElse(Option.when(b.kind != TxKind.Transfer)(Payees.find(ps, b.title.value).map(_.id)).flatten)
+      val payee         = b.payeeId.orElse(Option.when(b.kind != TxKind.Transfer)(Payees.find(ps, b.title).map(_.id)).flatten)
       val (cat, source) = b.categoryId.map(_ -> CategorySource.Manual)
         .orElse(Option.when(b.kind != TxKind.Transfer && splits.isEmpty)(
           payee.flatMap(p => ps.find(_.id == p)).flatMap(_.defaultCategoryId)
@@ -357,7 +357,7 @@ final class MoneyService(walletRepo: Wallets, catalog: Catalog, txRepo: Transact
       cs <- catalog.categories(owner)
       wanted =
         fresh.flatMap(r => r.category.map(_ -> (if (r.kind == TxKind.Income) CategoryKind.Income else CategoryKind.Expense))).distinct
-      missing = wanted.filterNot { case (n, k) => cs.exists(c => (c.name.value: String).equalsIgnoreCase(n) && c.kind == k) }
+      missing = wanted.filterNot { case (n, k) => cs.exists(c => c.name.equalsIgnoreCase(n) && c.kind == k) }
       _     <- newCategories(owner, missing).flatMap(catalog.ensureCategories).unless(dryRun)
       cats  <- catalog.categories(owner)
       ps    <- catalog.payees(owner)
@@ -365,8 +365,8 @@ final class MoneyService(walletRepo: Wallets, catalog: Catalog, txRepo: Transact
       now   <- Clock.instant
       rows  <- ZIO.foreach(fresh) { r =>
         val kind  = if (r.kind == TxKind.Income) CategoryKind.Income else CategoryKind.Expense
-        val cat   = r.category.flatMap(n => cats.find(c => (c.name.value: String).equalsIgnoreCase(n) && c.kind == kind)).map(_.id)
-        val payee = r.payee.flatMap(n => ps.find(p => (p.name.value: String).equalsIgnoreCase(n))).orElse(Payees.find(ps, r.title.value))
+        val cat   = r.category.flatMap(n => cats.find(c => c.name.equalsIgnoreCase(n) && c.kind == kind)).map(_.id)
+        val payee = r.payee.flatMap(n => ps.find(p => p.name.equalsIgnoreCase(n))).orElse(Payees.find(ps, r.title))
         uuid.map { id =>
           val t = Transaction(
             TransactionId.assume(id),

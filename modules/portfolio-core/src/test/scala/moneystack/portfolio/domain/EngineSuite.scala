@@ -78,7 +78,7 @@ class EngineSuite extends munit.FunSuite {
     val res = replay(act(ActivityType.Buy, 2, Some(aapl), "3", "100"), act(ActivityType.Sell, 3, Some(aapl), "4", "100"))
     res match {
       case Left(PortfolioError.InsufficientQuantity(sym, held, req, _)) =>
-        assertEquals(sym.value: String, "AAPL"); assertEquals(held, BigDecimal(3)); assertEquals(req, BigDecimal(4))
+        assertEquals(sym: String, "AAPL"); assertEquals(held, BigDecimal(3)); assertEquals(req, BigDecimal(4))
       case other => fail(s"unexpected $other")
     }
   }

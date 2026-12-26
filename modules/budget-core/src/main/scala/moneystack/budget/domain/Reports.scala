@@ -257,7 +257,7 @@ object Reports {
     val cats                         = categories.map(c => c.id -> c).toMap
     val in                           = within(es, p).filter(_.kind == kind)
     val total                        = BigDecimal(in.map(_.amountMinor).sum)
-    def name(id: Option[CategoryId]) = id.flatMap(cats.get).fold("Uncategorized")(c => c.name.value: String)
+    def name(id: Option[CategoryId]) = id.flatMap(cats.get).fold("Uncategorized")(_.name)
     def top(id: Option[CategoryId])  = id.flatMap(cats.get).fold(id)(c => c.parentId.orElse(Some(c.id)))
     in.groupBy(e => top(e.categoryId)).toList.map { case (parent, rows) =>
       val subs = rows.filter(r => r.categoryId != parent).groupBy(_.categoryId).toList.map { case (sub, rs) =>
@@ -447,7 +447,7 @@ object Reports {
       val limits             = b.categoryLimits.map(l => l.categoryId -> l.amountMinor).toMap
       val (bills, uncovered) = coverage(planned.filter(x => p.contains(x.due)), remaining)
       val catRows            = (spentBy.keySet ++ limits.keySet).toList.map { id =>
-        LimitStatus(id, cats.get(id).fold("Uncategorized")(c => c.name.value: String), limits.get(id), spentBy.getOrElse(id, 0L))
+        LimitStatus(id, cats.get(id).fold("Uncategorized")(_.name), limits.get(id), spentBy.getOrElse(id, 0L))
       }.sortBy(-_.spentMinor)
       BudgetStatus(
         b.id,
@@ -476,7 +476,7 @@ object Reports {
   /** Marks which unpaid bills `remaining` still pays for, earliest first, and how much is missing for the rest. */
   private def coverage(planned: List[ScheduledBill], remaining: Long): (List[ScheduledBill], Long) = {
     val left            = remaining.max(0L)
-    val (owed, checked) = planned.sortBy(x => (x.due, x.title.value: String)).foldLeft((0L, List.empty[ScheduledBill])) {
+    val (owed, checked) = planned.sortBy(x => (x.due, x.title: String)).foldLeft((0L, List.empty[ScheduledBill])) {
       case ((sum, acc), x) =>
         if (x.paid) (sum, x.copy(covered = true) :: acc)
         else (sum + x.amountMinor, x.copy(covered = sum + x.amountMinor <= left) :: acc)
@@ -587,7 +587,7 @@ object Reports {
       val ofIncome = Option.when(income > 0)(pct(BigDecimal(amt), BigDecimal(income)))
       TagTotal(
         t.id,
-        t.name.value,
+        t.name,
         amt,
         pct(BigDecimal(amt), BigDecimal(all)),
         ofIncome,

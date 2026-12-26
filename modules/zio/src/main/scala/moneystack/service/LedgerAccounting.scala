@@ -25,7 +25,7 @@ final class LedgerAccounting(users: Users, books: AccountingModule) extends Acco
         contact <- books.catalog.contactForUser(
           ContactKind.Customer,
           userId,
-          Title.assume(user.displayName.value),
+          Title.assume(user.displayName),
           Some(user.email),
           payment.currency
         )

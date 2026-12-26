@@ -32,7 +32,7 @@ class BudgetIntegrationSuite extends moneystack.testkit.PostgresSuite[BudgetModu
   private def wallet(owner: UserId, name: String, ccy: CurrencyCode = usd, opening: Long = 0L, kind: WalletKind = WalletKind.Checking) =
     money.createWallet(owner, NewWallet(t(name), kind, ccy, Some(opening)))
 
-  private def category(owner: UserId, name: String) = money.categories(owner).map(_.find(c => (c.name.value: String) == name).get)
+  private def category(owner: UserId, name: String) = money.categories(owner).map(_.find(c => c.name == name).get)
 
   private def txn(
       w: Wallet,
@@ -62,8 +62,8 @@ class BudgetIntegrationSuite extends moneystack.testkit.PostgresSuite[BudgetModu
       _    <- ok(money.unshareWallet(alice, w.id, bob))
       after <- money.wallets(bob)
     } yield {
-      assert(cats.exists(c => (c.name.value: String) == "Groceries" && c.kind == CategoryKind.Expense))
-      assert(cats.exists(c => (c.name.value: String) == "Salary" && c.kind == CategoryKind.Income))
+      assert(cats.exists(c => c.name == "Groceries" && c.kind == CategoryKind.Expense))
+      assert(cats.exists(c => c.name == "Salary" && c.kind == CategoryKind.Income))
       assertEquals(seen.map(v => (v.wallet.id, v.shared)), List(w.id -> true))
       assertEquals(bal.netWorthMinor, 50_000L)
       assertEquals(after, Nil)
@@ -220,7 +220,7 @@ class BudgetIntegrationSuite extends moneystack.testkit.PostgresSuite[BudgetModu
       txs      <- money.transactions(me, MoneyService.Filter(None, None, None, d(1, 1), d(12, 31), 50))
     } yield {
       assertEquals(
-        upcoming.map(u => (u.title.value: String, u.due, u.overdue)),
+        upcoming.map(u => (u.title: String, u.due, u.overdue)),
         List(("Netflix", d(1, 31), true), ("Netflix", d(2, 28), true), ("Netflix", d(3, 31), false))
       )
       assertEquals((first, again), (3, 0))

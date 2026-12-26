@@ -30,7 +30,7 @@ object LedgerAccounting {
           contact <- accounting.catalog.contactForUser(
             ContactKind.Customer,
             userId,
-            Title.assume(user.displayName.value),
+            Title.assume(user.displayName),
             Some(user.email),
             payment.currency
           )

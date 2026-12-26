@@ -72,7 +72,7 @@ object RecommendationService {
     /** Never fails: every send that fails is logged, and the others go on. */
     def notifyFollowers(r: Recommendation): UIO[Unit] = {
       val title = Title.assume(s"New ${r.action.toString.toLowerCase} signal: ${r.ticker}")
-      val text  = s"${title.value}\n${r.rationale.value}"
+      val text  = s"${title}\n${r.rationale}"
 
       def from(after: Option[UserId]): UIO[Unit] =
         portfolios.followers(r.modelPortfolioId, after, PageSize).flatMap { page =>

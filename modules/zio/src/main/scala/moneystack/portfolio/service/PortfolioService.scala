@@ -146,7 +146,7 @@ final class PortfolioService(accountsRepo: Accounts, market: Market, activityRep
       asset <- (b.assetId, b.symbol) match {
         case (Some(a), _)    => ZIO.some(a)
         case (None, Some(s)) =>
-          market.assetBySymbol(s).flatMap(a => found(a, PortfolioError.InvalidActivity(s"unknown symbol ${s.value}"))).map(a => Some(a.id))
+          market.assetBySymbol(s).flatMap(a => found(a, PortfolioError.InvalidActivity(s"unknown symbol ${s}"))).map(a => Some(a.id))
         case (None, None) => ZIO.none
       }
     } yield Activity(
@@ -218,17 +218,17 @@ final class PortfolioService(accountsRepo: Accounts, market: Market, activityRep
       created <-
         if (dryRun)
           ZIO.succeed(missing.map((s, c) =>
-            Asset(AssetId.assume(UUID.nameUUIDFromBytes(s.value.getBytes)), s, Title.assume(s.value), AssetKind.Other, c, now)
+            Asset(AssetId.assume(UUID.nameUUIDFromBytes(s.getBytes)), s, Title.assume(s), AssetKind.Other, c, now)
           ))
-        else ZIO.foreach(missing)((s, c) => createAsset(NewAsset(s, Title.assume(s.value), AssetKind.Other, c)))
+        else ZIO.foreach(missing)((s, c) => createAsset(NewAsset(s, Title.assume(s), AssetKind.Other, c)))
       catalogue = known ++ created
-      bySymbol  = catalogue.map(a => (a.symbol.value: String) -> a.id).toMap
+      bySymbol  = catalogue.map(a => (a.symbol: String) -> a.id).toMap
       rows <- ZIO.foreach(parsed.rows)(r =>
         uuid.map(id =>
           Activity(
             ActivityId.assume(id),
             account,
-            r.symbol.flatMap(s => bySymbol.get(s.value)),
+            r.symbol.flatMap(s => bySymbol.get(s)),
             r.kind,
             r.date,
             r.quantity,
@@ -350,7 +350,7 @@ final class PortfolioService(accountsRepo: Accounts, market: Market, activityRep
 
   def setTargets(owner: UserId, taxonomy: Taxonomy, targets: List[(Title, Bps)]): IO[PortfolioError, List[AllocationTarget]] =
     for {
-      _  <- from(Analytics.validateTargets(targets.map((c, w) => (c.value: String) -> (w.value: Int))))
+      _  <- from(Analytics.validateTargets(targets.map((c, w) => (c: String) -> (w.value: Int))))
       ts <- ZIO.foreach(targets)((c, w) => uuid.map(id => AllocationTarget(TargetId.assume(id), owner, taxonomy, c, w)))
       _  <- plans.setTargets(owner, taxonomy, ts)
     } yield ts

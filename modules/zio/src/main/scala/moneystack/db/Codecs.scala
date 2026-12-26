@@ -21,7 +21,7 @@ object Codecs {
   given courseId: DbCodec[CourseId]                 = uuidOf(CourseId.assume, _.value)
 
   given ticker: DbCodec[Ticker]       = checked(DbCodec[String], Ticker.either, identity)
-  given exchange: DbCodec[Exchange]   = checked(DbCodec[String], Exchange.either, _.value)
+  given exchange: DbCodec[Exchange]   = checked(DbCodec[String], Exchange.either, identity)
   given unitPrice: DbCodec[UnitPrice] = checked(DbCodec[BigDecimal], UnitPrice.positive, _.value)
 
   given portfolioStrategy: DbCodec[PortfolioStrategy] = enumOf(

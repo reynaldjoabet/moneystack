@@ -101,7 +101,7 @@ trait Push[F[_]] {
 object Push {
   def sandbox[F[_]: Sync](log: String => F[Unit]): F[Push[F]] = Sync[F].pure(new Push[F] {
     def send(userId: UserId, title: Title, body: Body): F[Unit] =
-      log(s"[push user=${userId.value}] ${title.value} - ${body.value}")
+      log(s"[push user=${userId.value}] ${title} - ${body}")
   })
 }
 

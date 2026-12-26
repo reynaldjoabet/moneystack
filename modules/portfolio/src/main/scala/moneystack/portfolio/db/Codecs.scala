@@ -29,7 +29,7 @@ object Codecs {
   val altAssetId: Codec[AltAssetId]         = uuid.imap(AltAssetId.assume)(_.value)
   val liabilityId: Codec[LiabilityId]       = uuid.imap(LiabilityId.assume)(_.value)
 
-  val symbol: Codec[Symbol]     = varchar(32).refined[SymbolConstraint].imap(Symbol.assume)(_.value)
+  val symbol: Codec[Symbol]     = varchar(32).refined[SymbolConstraint].imap(Symbol.assume)(identity)
   val taxonomy: Codec[Taxonomy] = varchar(32).refined[TaxonomyConstraint].imap(Taxonomy.assume)(_.value)
 
   val accountKind: Codec[AccountKind]     = CoreCodecs.enumOf(16, AccountKind.parse, AccountKind.render)

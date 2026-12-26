@@ -29,7 +29,7 @@ class RulesSuite extends munit.FunSuite {
     assertEquals(out.categoryId, Some(coffee.id))
     assertEquals(out.categorySource, CategorySource.Rule)
     assertEquals(out.tags, List(tagId))
-    assertEquals(out.note.map(n => n.value: String), Some("#coffee"))
+    assertEquals(out.note.map(n => n: String), Some("#coffee"))
     assertEquals(hits, List(starbucks.id))
     assertEquals(Rules.run(List(starbucks), t.copy(amountMinor = 5000))._2, Nil)
   }

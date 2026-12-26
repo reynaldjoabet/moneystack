@@ -53,7 +53,7 @@ type Email           = Email.T
 object Email extends RefinedSubtype[String, EmailConstraint] {}
 
 type DisplayName = DisplayName.T
-object DisplayName extends RefinedType[String, Not[Blank] & MaxLength[120]] {}
+object DisplayName extends RefinedSubtype[String, Not[Blank] & MaxLength[120]] {}
 
 type PasswordHash = PasswordHash.T
 object PasswordHash extends RefinedType[String, Not[Blank] & MaxLength[120]] {}
@@ -70,11 +70,11 @@ object Ticker extends RefinedSubtype[String, Match["^[A-Z][A-Z0-9.]{0,9}$"]] {}
 
 /** ISIN (12 chars: 2 letters + 9 alphanumerics + 1 check digit). */
 type Isin = Isin.T
-object Isin extends RefinedType[String, FixedLength[12] & Match["^[A-Z]{2}[A-Z0-9]{9}[0-9]$"]] {}
+object Isin extends RefinedSubtype[String, FixedLength[12] & Match["^[A-Z]{2}[A-Z0-9]{9}[0-9]$"]] {}
 
 /** Exchange code (e.g. NASDAQ, NYSE, LSE). */
 type Exchange = Exchange.T
-object Exchange extends RefinedType[String, Not[Blank] & MaxLength[16]] {}
+object Exchange extends RefinedSubtype[String, Not[Blank] & MaxLength[16]] {}
 
 /** ISO-4217 currency code. */
 type CurrencyCode = CurrencyCode.T
@@ -126,11 +126,11 @@ object WeightBps extends RefinedType[Int, GreaterEqual[0] & LessEqual[10_000]] {
 
 /** Free-text description capped at a sensible length. */
 type Body = Body.T
-object Body extends RefinedType[String, Not[Blank] & MaxLength[8000]] {}
+object Body extends RefinedSubtype[String, Not[Blank] & MaxLength[8000]] {}
 
 /** Headline / short title. */
 type Title = Title.T
-object Title extends RefinedType[String, Not[Blank] & MaxLength[200]] {}
+object Title extends RefinedSubtype[String, Not[Blank] & MaxLength[200]] {}
 
 // ---------- Domain enums (shared types) ----------
 

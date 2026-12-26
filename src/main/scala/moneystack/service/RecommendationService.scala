@@ -50,7 +50,7 @@ object RecommendationService {
 
     private def notifyFollowers(r: Recommendation): F[Unit] = {
       val title = Title.assume(s"New ${r.action.toString.toLowerCase} signal: ${r.ticker}")
-      val text  = s"${title.value}\n${r.rationale.value}"
+      val text  = s"${title}\n${r.rationale}"
       portfolios.followers(r.modelPortfolioId).flatMap { followers =>
         followers.parTraverseN(Parallelism) { case (user, chat) =>
           attempt(s"push recommendation ${r.id.value} to user ${user.value}")(push.send(user, title, r.rationale)) *>

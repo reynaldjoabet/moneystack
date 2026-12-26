@@ -16,8 +16,8 @@ object CoreCodecs {
 
   val userId: Codec[UserId]           = uuid.imap(UserId.assume)(_.value)
   val email: Codec[Email]             = varchar(254).refined[EmailConstraint].imap(Email.assume)(_.value)
-  val title: Codec[Title]             = varchar(200).refined[Not[Blank] & MaxLength[200]].imap(Title.assume)(_.value)
-  val body: Codec[Body]               = text.refined[Not[Blank] & MaxLength[8000]].imap(Body.assume)(_.value)
+  val title: Codec[Title]             = varchar(200).refined[Not[Blank] & MaxLength[200]].imap(Title.assume)(identity)
+  val body: Codec[Body]               = text.refined[Not[Blank] & MaxLength[8000]].imap(Body.assume)(identity)
   val currency: Codec[CurrencyCode]   = bpchar(3).refined[Match["^[A-Z]{3}$"]].imap(CurrencyCode.assume)(_.value)
   val amountMinor: Codec[AmountMinor] = int8.imap(AmountMinor.assume)(_.value)
   val priceMinor: Codec[PriceMinor]   = int8.refined[Positive].imap(PriceMinor.assume)(_.value)

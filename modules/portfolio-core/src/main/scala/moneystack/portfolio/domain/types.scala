@@ -36,7 +36,7 @@ object LiabilityId extends RefinedType[UUID, Pure] {}
 /** Ticker or provider symbol: `AAPL`, `VWCE.DE`, `BTC-USD`, `^GSPC`. */
 type SymbolConstraint = Match["^[A-Za-z0-9.\\-:^=_/]{1,32}$"]
 type Symbol           = Symbol.T
-object Symbol extends RefinedType[String, SymbolConstraint] {}
+object Symbol extends RefinedSubtype[String, SymbolConstraint] {}
 
 /** Taxonomy key: `asset_class`, `sector`, `region`, or a custom one. */
 type TaxonomyConstraint = Match["^[a-z][a-z0-9_]{0,31}$"]

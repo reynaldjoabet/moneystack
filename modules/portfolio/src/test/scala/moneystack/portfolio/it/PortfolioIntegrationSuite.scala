@@ -141,7 +141,7 @@ class PortfolioIntegrationSuite extends moneystack.testkit.PostgresSuite[Portfol
       acts   <- pf.activities(me, Some(acct.id), d(1, 1), d(12, 31))
       _      <- failsWith(pf.importCsv(me, acct.id, "date,type\n2026-01-01,buy", dryRun = false)) { case PortfolioError.ImportFailed(_) => }
     } yield {
-      assertEquals((dry.imported, dry.createdAssets.map(s => s.value: String)), (3, List("NVDA")))
+      assertEquals((dry.imported, dry.createdAssets.map(s => s: String)), (3, List("NVDA")))
       assertEquals(first.imported, 3)
       assertEquals((second.imported, second.duplicates), (0, 3))
       assertEquals(acts.size, 3)
@@ -236,7 +236,7 @@ class PortfolioIntegrationSuite extends moneystack.testkit.PostgresSuite[Portfol
     } yield {
       assertEquals(worth.accounts.find(_.id == savings.id.value).map(_.value), Some(BigDecimal("8000.00")))
       assertEquals(worth.assets.find(_.id == flat.id.value).map(_.value), Some(BigDecimal("160000.00"))) // half of 320k
-      assert(worth.assets.find(_.name.value == "Car").exists(_.value < 20_000))
+      assert(worth.assets.find(_.name == "Car").exists(_.value < 20_000))
       val owed = worth.liabilities.head.value
       assert(owed < 150_000 && owed > 145_000, owed.toString)
       assertEquals(worth.netWorth, worth.totalAssets - worth.totalLiabilities)

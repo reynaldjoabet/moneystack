@@ -56,7 +56,7 @@ object AccountCode extends RefinedType[String, AccountCodeConstraint] {}
 /** External reference on a journal entry or document (invoice number, PSP ref, ...). */
 type JournalRefConstraint = Not[Blank] & MaxLength[64]
 type JournalRef           = JournalRef.T
-object JournalRef extends RefinedType[String, JournalRefConstraint] {}
+object JournalRef extends RefinedSubtype[String, JournalRefConstraint] {}
 
 /** Tax rate code, e.g. VAT20 or GST. */
 type TaxCodeConstraint = Match["^[A-Z0-9_-]{1,16}$"]

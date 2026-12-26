@@ -61,7 +61,7 @@ object TradeReports {
     val names = contacts.map(c => c.id -> c.name).toMap
     val rows  = docs.groupBy(_.contactId).toList.flatMap { case (id, ds) =>
       names.get(id).map(name => AgingRow(id, name, buckets(ds)))
-    }.sortBy(_.name.value: String)
+    }.sortBy(_.name: String)
     Aging(kind, asOf, currency, rows, buckets(docs), docs.sortBy(d => (-d.daysOverdue, d.number)))
   }
 

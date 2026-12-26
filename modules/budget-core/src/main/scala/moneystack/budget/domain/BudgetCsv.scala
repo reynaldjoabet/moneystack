@@ -22,7 +22,7 @@ final case class CsvRow(
   /** Stable per wallet, so re-importing a statement adds nothing. */
   def key(wallet: WalletId): String = {
     val raw =
-      List(wallet.value.toString, date.toString, kind.key, amountMinor.toString, (title.value: String).trim.toLowerCase).mkString("|")
+      List(wallet.value.toString, date.toString, kind.key, amountMinor.toString, title.trim.toLowerCase).mkString("|")
     MessageDigest.getInstance("SHA-256").digest(raw.getBytes(UTF_8)).map("%02x".format(_)).mkString
   }
 }
@@ -143,14 +143,14 @@ object BudgetCsv {
       Csv.row(List(
         t.date.toString,
         t.kind.key,
-        w.fold("")(x => x.name.value: String),
+        w.fold("")(_.name),
         major(t.amountMinor),
         w.fold("")(_.currency),
-        t.categoryId.flatMap(categories.get).fold("")(c => c.name.value: String),
-        t.payeeId.flatMap(payees.get).fold("")(p => p.name.value: String),
-        t.title.value,
-        t.note.fold("")(n => n.value: String),
-        t.tags.flatMap(tags.get).map(x => x.name.value: String).mkString(";")
+        t.categoryId.flatMap(categories.get).fold("")(_.name),
+        t.payeeId.flatMap(payees.get).fold("")(_.name),
+        t.title,
+        t.note.getOrElse(""),
+        t.tags.flatMap(tags.get).map(_.name).mkString(";")
       ))
     }
     (Csv.row(ExportHeader) :: lines).mkString("\n") + "\n"

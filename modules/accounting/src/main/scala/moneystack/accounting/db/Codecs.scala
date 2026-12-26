@@ -29,7 +29,7 @@ object Codecs {
 
   // ---- accounting scalars ----
   val accountCode: Codec[AccountCode]   = varchar(16).refined[AccountCodeConstraint].imap(AccountCode.assume)(_.value)
-  val journalRef: Codec[JournalRef]     = varchar(64).refined[JournalRefConstraint].imap(JournalRef.assume)(_.value)
+  val journalRef: Codec[JournalRef]     = varchar(64).refined[JournalRefConstraint].imap(JournalRef.assume)(identity)
   val taxCode: Codec[TaxCode]           = varchar(16).refined[TaxCodeConstraint].imap(TaxCode.assume)(_.value)
   val sku: Codec[Sku]                   = varchar(32).refined[SkuConstraint].imap(Sku.assume)(_.value)
   val exchangeRate: Codec[ExchangeRate] = numeric(24, 10).eimap[ExchangeRate](ExchangeRate.positive)(_.value)

@@ -118,7 +118,7 @@ final class BankingService(xa: TransactorZIO, posting: Posting) {
           header = posting.header(
             tx.date,
             tx.externalId.flatMap(e => JournalRef.option(e.take(64))),
-            Some(Body.assume(tx.description.value)),
+            Some(Body.assume(tx.description)),
             bank.currency,
             rate,
             JournalSource.BankTransaction,

@@ -16,7 +16,7 @@ class CsvImportSuite extends munit.FunSuite {
     assertEquals(p.errors, Nil)
     assertEquals(p.rows.map(_.kind), List(ActivityType.Buy, ActivityType.Deposit))
     assertEquals(p.rows.head.unitPrice, Some(BigDecimal("150.5")))
-    assertEquals(p.rows.head.note.map(n => n.value: String), Some("first, lot"))
+    assertEquals(p.rows.head.note.map(n => n: String), Some("first, lot"))
     assertEquals(p.rows(1).currency, CurrencyCode.USD)
   }
 

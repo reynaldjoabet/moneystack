@@ -109,8 +109,8 @@ object Rules {
   private def holds(c: Condition, tx: Transaction): Boolean = c match {
     case Condition.Text(field, op, values) =>
       val text = (field match {
-        case TextField.Title => tx.title.value: String
-        case TextField.Note  => tx.note.fold("")(n => n.value: String)
+        case TextField.Title => tx.title: String
+        case TextField.Note  => tx.note.getOrElse("")
       }).toLowerCase
       val vs = values.map(_.toLowerCase)
       op match {
@@ -151,7 +151,7 @@ object Rules {
         case Action.AddTags(ids)     => t.copy(tags = (t.tags ++ ids).distinct)
         case Action.SetPayee(id)     => t.copy(payeeId = Some(id))
         case Action.SetNote(mode, v) =>
-          val current = t.note.fold("")(n => n.value: String)
+          val current = t.note.getOrElse("")
           val next    = mode match {
             case NoteMode.Replace => v
             case NoteMode.Append  => if (current.isEmpty) v else s"$current $v"
@@ -183,10 +183,10 @@ object Payees {
    */
   def find(payees: List[Payee], title: String): Option[Payee] = {
     val t = normalize(title)
-    payees.find(p => ((p.name.value: String) :: p.aliases).map(normalize).contains(t))
+    payees.find(p => (p.name :: p.aliases).map(normalize).contains(t))
       .orElse {
         payees.flatMap(p =>
-          ((p.name.value: String) :: p.aliases).map(normalize).filter(n => n.nonEmpty && containsWord(t, n)).map(n => n.length -> p)
+          (p.name :: p.aliases).map(normalize).filter(n => n.nonEmpty && containsWord(t, n)).map(n => n.length -> p)
         )
           .maxByOption(_._1).map(_._2)
       }

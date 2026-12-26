@@ -141,7 +141,7 @@ object PortfolioIntegrationSpec extends ZIOSpecDefault {
         acts   <- p.activities(me, Some(acct.id), d(1, 1), d(12, 31))
         bad    <- p.importCsv(me, acct.id, "date,type\n2026-01-01,buy", dryRun = false).flip
       } yield assertTrue(
-        (dry.imported, dry.createdAssets.map(s => s.value: String)) == (3, List("NVDA")),
+        (dry.imported, dry.createdAssets.map(s => s: String)) == (3, List("NVDA")),
         first.imported == 3,
         (second.imported, second.duplicates) == (0, 3),
         acts.size == 3,

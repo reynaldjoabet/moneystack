@@ -31,7 +31,7 @@ object Codecs {
   given altAssetId: DbCodec[AltAssetId]                = CoreCodecs.uuidOf(AltAssetId.assume, _.value)
   given liabilityId: DbCodec[LiabilityId]              = CoreCodecs.uuidOf(LiabilityId.assume, _.value)
 
-  given symbol: DbCodec[Symbol]     = CoreCodecs.checked(DbCodec[String], Symbol.either, _.value)
+  given symbol: DbCodec[Symbol]     = CoreCodecs.checked(DbCodec[String], Symbol.either, identity)
   given taxonomy: DbCodec[Taxonomy] = CoreCodecs.checked(DbCodec[String], Taxonomy.either, _.value)
 
   given accountKind: DbCodec[AccountKind]     = CoreCodecs.enumOf(AccountKind.parse, AccountKind.render)

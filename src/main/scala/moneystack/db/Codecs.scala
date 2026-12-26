@@ -30,17 +30,17 @@ object Codecs {
 
   // ---- scalars ----
   val email: Codec[Email]                 = varchar(254).refined[EmailConstraint].imap(Email.assume)(_.value)
-  val displayName: Codec[DisplayName]     = varchar(120).refined[Not[Blank] & MaxLength[120]].imap(DisplayName.assume)(_.value)
+  val displayName: Codec[DisplayName]     = varchar(120).refined[Not[Blank] & MaxLength[120]].imap(DisplayName.assume)(identity)
   val passwordHash: Codec[PasswordHash]   = varchar(120).imap(PasswordHash.assume)(_.value)
   val telegramChat: Codec[TelegramChatId] = int8.imap(TelegramChatId.assume)(_.value)
 
   val ticker: Codec[Ticker]         = varchar(10).refined[Match["^[A-Z][A-Z0-9.]{0,9}$"]].imap(Ticker.assume)(_.value)
-  val exchange: Codec[Exchange]     = varchar(16).refined[Not[Blank] & MaxLength[16]].imap(Exchange.assume)(_.value)
-  val isin: Codec[Isin]             = bpchar(12).refined[FixedLength[12] & Match["^[A-Z]{2}[A-Z0-9]{9}[0-9]$"]].imap(Isin.assume)(_.value)
+  val exchange: Codec[Exchange]     = varchar(16).refined[Not[Blank] & MaxLength[16]].imap(Exchange.assume)(identity)
+  val isin: Codec[Isin]             = bpchar(12).refined[FixedLength[12] & Match["^[A-Z]{2}[A-Z0-9]{9}[0-9]$"]].imap(Isin.assume)(identity)
   val currency: Codec[CurrencyCode] = bpchar(3).refined[Match["^[A-Z]{3}$"]].imap(CurrencyCode.assume)(_.value)
 
-  val title: Codec[Title] = varchar(200).refined[Not[Blank] & MaxLength[200]].imap(Title.assume)(_.value)
-  val body: Codec[Body]   = text.refined[Not[Blank] & MaxLength[8000]].imap(Body.assume)(_.value)
+  val title: Codec[Title] = varchar(200).refined[Not[Blank] & MaxLength[200]].imap(Title.assume)(identity)
+  val body: Codec[Body]   = text.refined[Not[Blank] & MaxLength[8000]].imap(Body.assume)(identity)
 
   val amountMinor: Codec[AmountMinor] = int8.imap(AmountMinor.assume)(_.value)
   val priceMinor: Codec[PriceMinor]   = int8.refined[Positive].imap(PriceMinor.assume)(_.value)

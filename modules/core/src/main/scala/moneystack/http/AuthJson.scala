@@ -22,7 +22,7 @@ object AuthJson {
     io.circe.Json.obj(
       "id"          -> Encoder.encodeString.apply(u.id.value.toString),
       "email"       -> Encoder.encodeString.apply(u.email),
-      "displayName" -> Encoder.encodeString.apply(u.displayName.value),
+      "displayName" -> Encoder.encodeString.apply(u.displayName),
       "role"        -> Encoder[Role].apply(u.role),
       "locale"      -> Encoder[Locale].apply(u.locale),
       "createdAt"   -> Encoder[java.time.Instant].apply(u.createdAt)
