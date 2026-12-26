@@ -150,7 +150,7 @@ object BudgetCsv {
         t.payeeId.flatMap(payees.get).fold("")(_.name),
         t.title,
         t.note.getOrElse(""),
-        t.tags.flatMap(tags.get).map(_.name).mkString(";")
+        t.allTags.flatMap(tags.get).map(_.name).mkString(";")
       ))
     }
     (Csv.row(ExportHeader) :: lines).mkString("\n") + "\n"

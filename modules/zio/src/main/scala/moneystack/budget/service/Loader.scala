@@ -50,7 +50,7 @@ final class Loader(wallets: Wallets, catalog: Catalog, transactions: Transaction
       for {
         txs <- transactions.between(ws.map(_.id), period.from, period.to)
         known = txs.map(_.id).toSet
-        originals <- transactions.byIds(txs.flatMap(_.refundOf).distinct.filterNot(known))
+        originals <- transactions.byIds(txs.flatMap(_.refunded).distinct.filterNot(known))
         visible = originals.filter(t => ids(t.walletId) || t.toWalletId.exists(ids))
         snap <- snapshot(user, ws, visible ++ txs)
       } yield snap

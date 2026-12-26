@@ -47,7 +47,10 @@ enum CategoryKind(val key: String) {
 }
 object CategoryKind extends Keyed[CategoryKind] { def key(a: CategoryKind) = a.key }
 
-/** One level of nesting: a subcategory's totals roll up into its parent. */
+/**
+ * One level of nesting: a subcategory's totals roll up into its parent. An archived category keeps its transactions
+ * but takes no new ones. New transactions in the category start with `defaultTags`.
+ */
 final case class Category(
     id: CategoryId,
     ownerId: UserId,
@@ -55,7 +58,8 @@ final case class Category(
     kind: CategoryKind,
     parentId: Option[CategoryId],
     colour: Option[String],
-    archived: Boolean
+    archived: Boolean,
+    defaultTags: List[TagId] = Nil
 )
 
 /** A merchant or counterparty. Titles matching its name or an alias pick it up, and its default category with it. */
@@ -83,7 +87,17 @@ enum CategorySource(val key: String) {
 }
 object CategorySource extends Keyed[CategorySource] { def key(a: CategorySource) = a.key }
 
-final case class Split(categoryId: CategoryId, amountMinor: Long, note: Option[Body])
+/**
+ * One part of a transaction. Its `tags` cover only this part; the transaction's own tags cover all of them. In a
+ * split of income, `refundOf` makes the part the refund of that purchase, so one refund can cover several.
+ */
+final case class Split(
+    categoryId: CategoryId,
+    amountMinor: Long,
+    note: Option[Body],
+    tags: List[TagId] = Nil,
+    refundOf: Option[TransactionId] = None
+)
 
 /**
  * Income or expense on a wallet, or a transfer from `walletId` to
@@ -117,8 +131,23 @@ final case class Transaction(
     createdBy: UserId,
     createdAt: Instant,
     /** Left out of reports and budgets, still counted in balances. */
-    excludeFromStats: Boolean = false
-)
+    excludeFromStats: Boolean = false,
+    /** Imported or paid automatically, and not looked at yet. */
+    needsReview: Boolean = false,
+    /** On a transfer, the import key of its receiving side, when that was imported too. */
+    toImportKey: Option[String] = None
+) {
+
+  /** Its own tags and those of its splits. */
+  def allTags: List[TagId] = (tags ++ splits.flatMap(_.tags)).distinct
+
+  /** The purchases it gives money back for. */
+  def refunded: List[TransactionId] = (refundOf.toList ++ splits.flatMap(_.refundOf)).distinct
+
+  /** Without its links to purchases other than `known`, which then stay plain income. */
+  def keepingRefundsOf(known: Set[TransactionId]): Transaction =
+    copy(refundOf = refundOf.filter(known), splits = splits.map(s => s.copy(refundOf = s.refundOf.filter(known))))
+}
 
 /** A deleted transaction, restorable until it is [[TrashedTransaction.KeepDays]] days old. */
 final case class TrashedTransaction(transaction: Transaction, deletedAt: Instant)
@@ -205,7 +234,9 @@ object Frequency extends Keyed[Frequency] { def key(a: Frequency) = a.key }
  * A recurring transaction. Occurrence n is due `n x interval` units after
  * `startDate` (monthly dates keep the start's day, clamped to short months).
  * It ends after `maxOccurrences` or `endDate`. `nextIndex` is the next unpaid
- * occurrence; `autoPay` records it automatically once due.
+ * occurrence; `autoPay` records it automatically once due. With
+ * `lastDayOfMonth` it is due on the last day of its month. `movedTo` is another
+ * day for the next occurrence only; the ones after it stay where they are.
  */
 final case class Schedule(
     id: ScheduleId,
@@ -227,8 +258,14 @@ final case class Schedule(
     remindDaysBefore: Int,
     nextIndex: Int,
     active: Boolean,
-    createdAt: Instant
-)
+    createdAt: Instant,
+    lastDayOfMonth: Boolean = false,
+    movedTo: Option[LocalDate] = None
+) {
+
+  /** As it is once the next occurrence is paid or skipped. */
+  def advanced: Schedule = copy(nextIndex = nextIndex + 1, movedTo = None)
+}
 
 // ---------- Objectives ----------
 

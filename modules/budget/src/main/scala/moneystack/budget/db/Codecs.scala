@@ -38,6 +38,9 @@ object Codecs {
   val tagIds: Codec[List[TagId]]           = ids(TagId.assume, _.value)
   val budgetIds: Codec[List[BudgetId]]     = ids(BudgetId.assume, _.value)
 
+  /** One array parameter, for `= ANY(...)` and `unnest(...)`. */
+  val transactionIds: Codec[List[TransactionId]] = ids(TransactionId.assume, _.value)
+
   val walletKind: Codec[WalletKind]         = CoreCodecs.enumOf(16, WalletKind.parse, WalletKind.render)
   val categoryKind: Codec[CategoryKind]     = CoreCodecs.enumOf(8, CategoryKind.parse, CategoryKind.render)
   val txKind: Codec[TxKind]                 = CoreCodecs.enumOf(8, TxKind.parse, TxKind.render)
@@ -51,7 +54,9 @@ object Codecs {
 
   val share: Codec[WalletShare] = (walletId *: userId *: instant).to[WalletShare]
 
-  val category: Codec[Category] = (categoryId *: userId *: title *: categoryKind *: categoryId.opt *: varchar(16).opt *: bool).to[Category]
+  val category: Codec[
+    Category
+  ] = (categoryId *: userId *: title *: categoryKind *: categoryId.opt *: varchar(16).opt *: bool *: tagIds).to[Category]
 
   val payee: Codec[Payee] = (payeeId *: userId *: title *: texts *: categoryId.opt).to[Payee]
 
@@ -61,8 +66,34 @@ object Codecs {
   val transaction: Codec[Transaction] =
     (transactionId *: userId *: walletId *: txKind *: int8 *: date *: title *: body.opt *: categoryId.opt *: categorySource *:
       payeeId.opt *: tagIds *: walletId.opt *: int8.opt *: transactionId.opt *: objectiveId.opt *: scheduleId.opt *: date.opt *:
-      budgetIds *: varchar(64).opt *: userId *: instant *: bool).imap {
-      case (id, owner, wallet, kind, amt, d, t, note, cat, src, payee, tags, to, toAmt, refund, obj, sched, due, excl, key, by, at, out) =>
+      budgetIds *: varchar(64).opt *: userId *: instant *: bool *: bool *: varchar(64).opt).imap {
+      case (
+            id,
+            owner,
+            wallet,
+            kind,
+            amt,
+            d,
+            t,
+            note,
+            cat,
+            src,
+            payee,
+            tags,
+            to,
+            toAmt,
+            refund,
+            obj,
+            sched,
+            due,
+            excl,
+            key,
+            by,
+            at,
+            out,
+            review,
+            toKey
+          ) =>
         Transaction(
           id,
           owner,
@@ -87,7 +118,9 @@ object Codecs {
           key,
           by,
           at,
-          out
+          out,
+          review,
+          toKey
         )
     }(t =>
       (
@@ -113,13 +146,15 @@ object Codecs {
         t.importKey,
         t.createdBy,
         t.createdAt,
-        t.excludeFromStats
+        t.excludeFromStats,
+        t.needsReview,
+        t.toImportKey
       )
     )
 
   val periodMark: Codec[BudgetPeriodMark] = (budgetId *: date *: varchar(2000).opt *: bool).to[BudgetPeriodMark]
 
-  val split: Codec[Split] = (categoryId *: int8 *: body.opt).to[Split]
+  val split: Codec[Split] = (categoryId *: int8 *: body.opt *: tagIds *: transactionId.opt).to[Split]
 
   /** A budget without its category limits, which live in `category_limits`. */
   val budget: Codec[Budget] =
@@ -153,7 +188,7 @@ object Codecs {
 
   val schedule: Codec[Schedule] =
     (scheduleId *: userId *: scheduleKind *: title *: walletId *: txKind *: int8 *: categoryId.opt *: payeeId.opt *: body.opt *:
-      frequency *: int4 *: date *: date.opt *: int4.opt *: bool *: int4 *: int4 *: bool *: instant).to[Schedule]
+      frequency *: int4 *: date *: date.opt *: int4.opt *: bool *: int4 *: int4 *: bool *: instant *: bool *: date.opt).to[Schedule]
 
   val objective: Codec[Objective] =
     (objectiveId *: userId *: objectiveKind *: title *: int8 *: currency *: date.opt *: title.opt *: bool *: instant).to[Objective]

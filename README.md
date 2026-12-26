@@ -87,6 +87,29 @@ optional, `limit` at most 500). Each event has the request id and the `X-Forward
 names the real client only when the gateway sets it. Nothing deletes old events: prune or archive the table
 to your retention policy.
 
+### Reviewing, transfers and the calendar
+
+- **Review.** Imported rows and automatic payments wait for review: `GET /budget/review` lists them with what is
+  missing, `POST /budget/review/done` marks them seen, and editing one does too. What was there before the upgrade
+  doesn't wait.
+- **Transfers.** `GET /budget/transfers/suggestions` finds an expense and an income that look like one transfer: other
+  wallets, at most 5 days apart, the same amount, or within 3% of the day's rate between currencies. `POST
+  /budget/transfers/link` makes them one transaction on the expense's date; `POST /budget/transfers/rejected` stops
+  suggesting a pair. `POST /budget/transactions/to-transfers` converts many at once, and only counts with `dryRun`.
+  Importing either statement again still recognises its row.
+- **Categories.** `PUT /budget/categories/{id}/default-tags` sets the tags new transactions start with. An archived
+  category takes no new transactions, except from a CSV that names it.
+- **Splits.** Each split can have its own `tags` and, on income, a `refundOf`, so one refund can cover several purchases.
+- **Schedules.** `lastDayOfMonth` is due on the 28th to 31st, whichever is last. `PUT /budget/schedules/{id}/next-date`
+  moves the next payment only.
+- **Calendar.** `GET /budget/calendar` gives each day's balance, from what happened and what is planned, and warns
+  before a cash, checking or savings wallet goes below zero. Payments more than 30 days late are left out.
+- **Loans.** `/portfolio/liabilities/{id}/payments` records payments; only the principal lowers the balance. From the
+  first one on, the balance follows recorded payments instead of the schedule, so for a loan that is already running
+  add a statement with today's balance first. `repayment` is `annuity` or `fixed_principal`.
+- **Watchlist and net worth.** `/portfolio/watchlist` follows assets you don't hold, and `?exclude=real_estate` leaves a
+  kind of asset out of net worth.
+
 ### Observability
 
 With `TELEMETRY_ENABLED=true` the app exports traces (one span per request and per SQL statement) and

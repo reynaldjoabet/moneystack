@@ -16,6 +16,7 @@ import java.time.LocalDate
 object BudgetJson {
 
   export RuleJson.given
+  export SplitJson.given
 
   given Codec[WalletKind]     = EnumCodec(WalletKind.render, WalletKind.parse)
   given Codec[CategoryKind]   = EnumCodec(CategoryKind.render, CategoryKind.parse)
@@ -26,19 +27,26 @@ object BudgetJson {
   given Codec[ObjectiveKind]  = EnumCodec(ObjectiveKind.render, ObjectiveKind.parse)
   given Codec[Bucket]         = EnumCodec(Bucket.render, Bucket.parse)
 
-  given Encoder[Wallet]                = deriveEncoder
-  given Encoder[MoneyApi.WalletView]   = deriveEncoder
-  given Encoder[Category]              = deriveEncoder
-  given Encoder[Payee]                 = deriveEncoder
-  given Encoder[Tag]                   = deriveEncoder
-  given Codec[Split]                   = deriveCodec
-  given Encoder[Transaction]           = deriveEncoder
-  given Encoder[Rule]                  = deriveEncoder
-  given Encoder[MoneyApi.RuleRun]      = deriveEncoder
-  given Encoder[MoneyApi.ImportReport] = deriveEncoder
-  given Encoder[ImportRecord]          = deriveEncoder
-  given Encoder[TrashedTransaction]    = deriveEncoder
-  given Codec[FxQuote]                 = deriveCodec
+  given Encoder[Wallet]                    = deriveEncoder
+  given Encoder[MoneyApi.WalletView]       = deriveEncoder
+  given Encoder[Category]                  = deriveEncoder
+  given Encoder[Payee]                     = deriveEncoder
+  given Encoder[Tag]                       = deriveEncoder
+  given Encoder[Transaction]               = deriveEncoder
+  given Encoder[Rule]                      = deriveEncoder
+  given Encoder[MoneyApi.RuleRun]          = deriveEncoder
+  given Encoder[MoneyApi.ImportReport]     = deriveEncoder
+  given Encoder[MoneyApi.DefaultTags]      = deriveEncoder
+  given Encoder[TransferMatch]             = deriveEncoder
+  given Encoder[MoneyApi.ReviewItem]       = deriveEncoder
+  given Encoder[MoneyApi.Review]           = deriveEncoder
+  given Codec[MoneyApi.TransferPair]       = deriveCodec
+  given Encoder[MoneyApi.RejectedTransfer] = deriveEncoder
+  given Encoder[MoneyApi.LinkedTransfers]  = deriveEncoder
+  given Encoder[MoneyApi.BulkTransfer]     = deriveEncoder
+  given Encoder[ImportRecord]              = deriveEncoder
+  given Encoder[TrashedTransaction]        = deriveEncoder
+  given Codec[FxQuote]                     = deriveCodec
 
   given Codec[CategoryLimit]                = deriveCodec
   given Encoder[Budget]                     = deriveEncoder
@@ -57,6 +65,10 @@ object BudgetJson {
   given Encoder[PlanApi.ScheduleView]       = deriveEncoder
   given Encoder[PlanApi.Upcoming]           = deriveEncoder
   given Encoder[PlanApi.SubscriptionCost]   = deriveEncoder
+  given Encoder[CalendarPayment]            = deriveEncoder
+  given Encoder[CalendarDay]                = deriveEncoder
+  given Encoder[LowBalance]                 = deriveEncoder
+  given Encoder[BudgetCalendar]             = deriveEncoder
   given Encoder[Objective]                  = deriveEncoder
   given Encoder[ObjectiveProgress]          = deriveEncoder
 
@@ -84,6 +96,22 @@ object BudgetJson {
 
   final case class ExcludeFromStatsBody(ids: List[TransactionId], excluded: Boolean)
   given Decoder[ExcludeFromStatsBody] = deriveDecoder
+
+  final case class DefaultTagsBody(tags: List[TagId], applyToExisting: Option[Boolean])
+  given Decoder[DefaultTagsBody] = deriveDecoder
+
+  final case class ReviewedBody(ids: List[TransactionId])
+  given Decoder[ReviewedBody] = deriveDecoder
+
+  final case class ToTransfersBody(ids: List[TransactionId], walletId: WalletId, dryRun: Option[Boolean])
+  given Decoder[ToTransfersBody] = deriveDecoder
+
+  final case class TransferPairsBody(pairs: List[MoneyApi.TransferPair])
+  given Decoder[TransferPairsBody] = deriveDecoder
+
+  /** Without a date, the occurrence goes back to its scheduled day. */
+  final case class NextDateBody(date: Option[LocalDate])
+  given Decoder[NextDateBody] = deriveDecoder
 
   final case class PeriodNoteBody(note: Option[String])
   given Decoder[PeriodNoteBody] = deriveDecoder

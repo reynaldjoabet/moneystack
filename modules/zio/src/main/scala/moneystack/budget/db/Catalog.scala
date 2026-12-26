@@ -12,7 +12,7 @@ import zio.{Tag as _, *}
 /** Categories, payees, tags and exchange rates. */
 final class Catalog(xa: TransactorZIO) {
 
-  private val CatCols   = SqlLiteral("id, owner_id, name, kind, parent_id, colour, archived")
+  private val CatCols   = SqlLiteral("id, owner_id, name, kind, parent_id, colour, archived, default_tags")
   private val PayeeCols = SqlLiteral("id, owner_id, name, aliases, default_category_id")
   private val TagCols   = SqlLiteral("id, owner_id, name, target_pct")
 
@@ -38,6 +38,30 @@ final class Catalog(xa: TransactorZIO) {
       sql"UPDATE budget.categories SET archived = $archived WHERE id = $id AND owner_id = $owner RETURNING $CatCols"
         .returning[Category].run().headOption
     )
+
+  /**
+   * Sets the category's default tags; with `apply` it also adds them to `owner`'s transactions and splits in the
+   * category that lack one. Answers how many transactions changed; `None` if `owner` has no such category.
+   */
+  def setDefaultTags(owner: UserId, id: CategoryId, tags: List[TagId], apply: Boolean): UIO[Option[(Category, Int)]] =
+    Db.transact(xa) {
+      sql"UPDATE budget.categories SET default_tags = $tags WHERE id = $id AND owner_id = $owner RETURNING $CatCols"
+        .returning[Category].run().headOption.map { c =>
+          if (!apply || tags.isEmpty) (c, 0)
+          else {
+            val whole = sql"""UPDATE budget.transactions
+                              SET tags = tags || ARRAY(SELECT x FROM unnest($tags) AS x WHERE x <> ALL (tags))
+                              WHERE category_id = $id AND owner_id = $owner AND NOT tags @> $tags""".update.run()
+            val split = sql"""UPDATE budget.transaction_splits s
+                              SET tags = s.tags || ARRAY(SELECT x FROM unnest($tags) AS x WHERE x <> ALL (s.tags))
+                              FROM budget.transactions t
+                              WHERE t.id = s.transaction_id AND t.owner_id = $owner AND s.category_id = $id
+                                AND NOT (s.tags || t.tags) @> $tags
+                              RETURNING s.transaction_id""".returning[TransactionId].run()
+            (c, whole + split.distinct.size)
+          }
+        }
+    }
 
   def createPayee(p: Payee): UIO[Payee] =
     Db.connect(xa)(sql"INSERT INTO budget.payees ($PayeeCols) VALUES ($p) RETURNING $PayeeCols".returning[Payee].run().head)

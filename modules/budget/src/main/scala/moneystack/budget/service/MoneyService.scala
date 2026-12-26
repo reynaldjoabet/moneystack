@@ -3,7 +3,7 @@ package moneystack.budget.service
 import moneystack.domain.*
 import moneystack.budget.domain.*
 import moneystack.budget.db.{Catalog, Imports, Plans, Transactions, Wallets}
-import moneystack.platform.FxQuote
+import moneystack.platform.{FxQuote, FxTable}
 
 import cats.data.EitherT
 import cats.effect.*
@@ -30,6 +30,9 @@ trait MoneyService[F[_]] {
   def categories(owner: UserId): F[List[Category]]
   def createCategory(owner: UserId, b: MoneyService.NewCategory): F[Either[BudgetError, Category]]
   def setCategoryArchived(owner: UserId, id: CategoryId, archived: Boolean): F[Option[Category]]
+
+  /** Sets the tags new transactions in the category start with; `apply` also adds them to those already in it. */
+  def setDefaultTags(owner: UserId, id: CategoryId, tags: List[TagId], apply: Boolean): F[Either[BudgetError, MoneyService.DefaultTags]]
   def payees(owner: UserId): F[List[Payee]]
   def createPayee(owner: UserId, b: MoneyService.NewPayee): F[Either[BudgetError, Payee]]
   def tags(owner: UserId): F[List[Tag]]
@@ -39,8 +42,10 @@ trait MoneyService[F[_]] {
   def setTagTarget(owner: UserId, id: TagId, pct: Option[BigDecimal]): F[Either[BudgetError, Tag]]
   def addRates(rs: List[FxQuote]): F[Either[BudgetError, Int]]
 
-  def transactions(user: UserId, filter: MoneyService.Filter): F[List[Transaction]]
+  def transactions(user: UserId, filter: MoneyService.Filter): F[Either[BudgetError, List[Transaction]]]
   def addTransaction(owner: UserId, b: MoneyService.NewTransaction): F[Either[BudgetError, Transaction]]
+
+  /** Whoever edits a transaction has looked at it, so it no longer waits for review. */
   def updateTransaction(owner: UserId, id: TransactionId, b: MoneyService.NewTransaction): F[Either[BudgetError, Transaction]]
 
   /** Moves the transaction to the trash, where it stays restorable for [[TrashedTransaction.KeepDays]] days. */
@@ -57,6 +62,33 @@ trait MoneyService[F[_]] {
 
   /** Excludes `ids` from reports and budgets, or brings them back; only those in `owner`'s wallets. Answers how many. */
   def setExcludeFromStats(owner: UserId, ids: List[TransactionId], excluded: Boolean): F[Either[BudgetError, Int]]
+
+  /** What was imported or paid automatically and not looked at yet, newest first, with the transfers it may be part of. */
+  def review(owner: UserId, limit: Int): F[MoneyService.Review]
+
+  /** Answers how many of `ids` were waiting. */
+  def markReviewed(owner: UserId, ids: List[TransactionId]): F[Either[BudgetError, Int]]
+
+  /** Expenses and incomes in `p` that look like the two sides of one transfer, best first. */
+  def transferSuggestions(owner: UserId, p: Period, minScore: Int, limit: Int): F[List[TransferMatch]]
+
+  /** Makes each pair one transfer: the expense becomes it and the income goes. Pairs that can't be one are skipped. */
+  def linkTransfers(owner: UserId, ps: List[MoneyService.TransferPair]): F[Either[BudgetError, MoneyService.LinkedTransfers]]
+
+  /** Says these pairs are not transfers, so they aren't suggested again; answers how many were new. */
+  def rejectTransfers(owner: UserId, ps: List[MoneyService.TransferPair]): F[Either[BudgetError, Int]]
+  def rejectedTransfers(owner: UserId): F[List[MoneyService.RejectedTransfer]]
+
+  /** Lets a rejected pair be suggested again. */
+  def restoreRejected(owner: UserId, p: MoneyService.TransferPair): F[Either[BudgetError, Unit]]
+
+  /** Makes `ids` transfers to `wallet` (expenses) or from it (income); with `dryRun` it only counts. */
+  def toTransfers(
+      owner: UserId,
+      ids: List[TransactionId],
+      wallet: WalletId,
+      dryRun: Boolean
+  ): F[Either[BudgetError, MoneyService.BulkTransfer]]
 
   def rules(owner: UserId): F[List[Rule]]
   def createRule(owner: UserId, b: MoneyService.NewRule): F[Either[BudgetError, Rule]]
@@ -143,7 +175,8 @@ object MoneyService {
       def categories(owner: UserId): F[List[Category]] = catalog.categories(owner)
 
       def createCategory(owner: UserId, b: NewCategory): F[Either[BudgetError, Category]] =
-        catalog.categories(owner).flatMap { cs =>
+        (catalog.categories(owner), catalog.tags(owner)).tupled.flatMap { (cs, ts) =>
+          val tags    = b.defaultTags.getOrElse(Nil).distinct
           val checked = for {
             _ <- Either.cond(
               !cs.exists(c => c.kind == b.kind && c.name == b.name),
@@ -156,14 +189,15 @@ object MoneyService {
                   p.kind == b.kind && p.parentId.isEmpty,
                   (),
                   BudgetError.Invalid("a parent must be a top-level category of the same kind")
-                )
+                ) *> Drafts.usable(p)
               }
             }
+            _ <- tags.traverse_(t => Either.cond(ts.exists(_.id == t), (), BudgetError.TagNotFound(t)))
             _ <- Either.cond(b.colour.forall(_.matches("^#[0-9A-Fa-f]{6}$")), (), BudgetError.Invalid("colour must look like #1E88E5"))
           } yield ()
           checked.traverse(_ =>
             uuid.flatMap(id =>
-              catalog.createCategory(Category(CategoryId.assume(id), owner, b.name, b.kind, b.parentId, b.colour, archived = false))
+              catalog.createCategory(Category(CategoryId.assume(id), owner, b.name, b.kind, b.parentId, b.colour, archived = false, tags))
             )
           )
         }
@@ -171,13 +205,21 @@ object MoneyService {
       def setCategoryArchived(owner: UserId, id: CategoryId, archived: Boolean): F[Option[Category]] =
         catalog.setCategoryArchived(owner, id, archived)
 
+      def setDefaultTags(owner: UserId, id: CategoryId, tags: List[TagId], apply: Boolean): F[Either[BudgetError, DefaultTags]] =
+        (for {
+          ts  <- lift(catalog.tags(owner))
+          _   <- tags.traverse_(t => check(ts.exists(_.id == t), BudgetError.TagNotFound(t)))
+          out <- EitherT.fromOptionF(catalog.setDefaultTags(owner, id, tags.distinct, apply), BudgetError.CategoryNotFound(id): BudgetError)
+        } yield DefaultTags(out._1, out._2)).value
+
       def payees(owner: UserId): F[List[Payee]] = catalog.payees(owner)
 
       def createPayee(owner: UserId, b: NewPayee): F[Either[BudgetError, Payee]] =
         (catalog.payees(owner), catalog.categories(owner)).tupled.flatMap { case (ps, cs) =>
           val checked = for {
             _ <- Either.cond(!ps.exists(_.name == b.name), (), BudgetError.Invalid(s"payee ${b.name} exists"))
-            _ <- b.defaultCategoryId.traverse_(id => cs.find(_.id == id).toRight(BudgetError.CategoryNotFound(id)))
+            _ <-
+              b.defaultCategoryId.traverse_(id => cs.find(_.id == id).toRight(BudgetError.CategoryNotFound(id)).flatMap(Drafts.usable(_)))
             _ <- Either.cond(
               b.aliases.forall(_.forall(a => a.trim.nonEmpty && a.length <= 200)),
               (),
@@ -212,116 +254,34 @@ object MoneyService {
 
       private def accessible(user: UserId): F[List[Wallet]] = wallets(user).map(_.map(_.wallet))
 
-      def transactions(user: UserId, f: Filter): F[List[Transaction]] =
-        accessible(user).flatMap { ws =>
-          val ids = f.wallet.fold(ws.map(_.id))(w => ws.map(_.id).filter(_ == w))
-          txRepo.between(ids, f.from, f.to).map(_.filter { t =>
-            f.category.forall(c => t.categoryId.contains(c) || t.splits.exists(_.categoryId == c)) &&
-            f.search.forall(q =>
-              t.title.toLowerCase.contains(q.toLowerCase) ||
-                t.note.exists(n => n.toLowerCase.contains(q.toLowerCase))
-            )
-          }.sortBy(t => (t.date, t.createdAt)).reverse.take(f.limit))
-        }
-
-      /** Validates a draft against the owner's data, then fills in payee, category and rule effects. */
-      private def prepare(
-          owner: UserId,
-          id: TransactionId,
-          b: NewTransaction,
-          createdAt: Instant,
-          existingKey: Option[String]
-      ): R[Transaction] =
+      def transactions(user: UserId, f: Filter): F[Either[BudgetError, List[Transaction]]] =
         for {
-          ws     <- lift(walletRepo.owned(owner))
-          cs     <- lift(catalog.categories(owner))
-          ps     <- lift(catalog.payees(owner))
-          ts     <- lift(catalog.tags(owner))
-          objs   <- lift(plans.objectives(owner))
-          wallet <- EitherT.fromOption[F](ws.find(_.id == b.walletId), BudgetError.WalletNotFound(b.walletId): BudgetError)
-          _      <- check(b.amountMinor > 0, BudgetError.Invalid("amount must be positive"))
-          splits  = b.splits.getOrElse(Nil)
-          catKind = if (b.kind == TxKind.Income) CategoryKind.Income else CategoryKind.Expense
-          _ <- (b.categoryId.toList ++ splits.map(_.categoryId)).traverse_ { cid =>
-            EitherT.fromOption[F](cs.find(_.id == cid), BudgetError.CategoryNotFound(cid): BudgetError).flatMap(c =>
-              check(b.kind != TxKind.Transfer && c.kind == catKind, BudgetError.Invalid(s"category ${c.name} is for ${c.kind.key}"))
-            )
-          }
-          _ <- check(
-            splits.isEmpty || (splits.forall(_.amountMinor > 0) && splits.map(_.amountMinor).sum == b.amountMinor && b.categoryId.isEmpty),
-            BudgetError.Invalid("splits must be positive, add up to the amount, and replace the category")
-          )
-          _ <- b.payeeId.traverse_(p => check(ps.exists(_.id == p), BudgetError.PayeeNotFound(p)))
-          _ <- b.tags.getOrElse(Nil).traverse_(t => check(ts.exists(_.id == t), BudgetError.TagNotFound(t)))
-          _ <- b.objectiveId.traverse_(o => check(objs.exists(_.id == o), BudgetError.ObjectiveNotFound(o)))
-          _ <- b.kind match {
-            case TxKind.Transfer =>
-              for {
-                toId <- EitherT.fromOption[F](b.toWalletId, BudgetError.Invalid("a transfer needs toWalletId"): BudgetError)
-                to   <- EitherT.fromOption[F](ws.find(_.id == toId), BudgetError.WalletNotFound(toId): BudgetError)
-                _    <- check(to.id != wallet.id, BudgetError.Invalid("a transfer needs two different wallets"))
-                _    <- check(
-                  to.currency == wallet.currency || b.toAmountMinor.exists(_ > 0),
-                  BudgetError.Invalid("a transfer between currencies needs toAmountMinor")
-                )
-              } yield ()
-            case _ =>
-              check(b.toWalletId.isEmpty && b.toAmountMinor.isEmpty, BudgetError.Invalid("only transfers have a destination wallet"))
-          }
-          _ <- b.refundOf.traverse_ { r =>
-            for {
-              _    <- check(b.kind == TxKind.Income, BudgetError.Invalid("a refund is income"))
-              orig <- lift(txRepo.find(r))
-              _    <- check(
-                orig.exists(t => ws.exists(_.id == t.walletId) && t.kind == TxKind.Expense),
-                BudgetError.Invalid("refundOf must be one of your expenses")
-              )
-            } yield ()
-          }
-          rules <- lift(plans.rules(owner))
-        } yield {
-          val payee         = b.payeeId.orElse(Option.when(b.kind != TxKind.Transfer)(Payees.find(ps, b.title).map(_.id)).flatten)
-          val (cat, source) = b.categoryId.map(_ -> CategorySource.Manual)
-            .orElse(Option.when(
-              b.kind != TxKind.Transfer && splits.isEmpty
-            )(payee.flatMap(p => ps.find(_.id == p)).flatMap(_.defaultCategoryId)
-              .filter(c => cs.exists(x => x.id == c && x.kind == catKind)).map(_ -> CategorySource.Payee)).flatten)
-            .fold[(Option[CategoryId], CategorySource)]((None, CategorySource.Unset))((c, s) => (Some(c), s))
-          val draft = Transaction(
-            id,
-            owner,
-            b.walletId,
-            b.kind,
-            b.amountMinor,
-            b.date,
-            b.title,
-            b.note,
-            cat,
-            source,
-            payee,
-            b.tags.getOrElse(Nil).distinct,
-            splits,
-            b.toWalletId,
-            b.toAmountMinor.orElse(Option.when(b.kind == TxKind.Transfer)(b.amountMinor)),
-            b.refundOf,
-            b.objectiveId,
-            None,
-            None,
-            b.excludedBudgets.getOrElse(Nil).distinct,
-            existingKey,
-            owner,
-            createdAt
-          )
-          // As with categories, what the author chose beats a rule.
-          val ruled = Rules.run(rules, draft)._1
-          ruled.copy(excludeFromStats = b.excludeFromStats.getOrElse(ruled.excludeFromStats))
-        }
+          ws  <- accessible(user)
+          txs <- txRepo.between(f.wallet.fold(ws.map(_.id))(w => ws.map(_.id).filter(_ == w)), f.from, f.to)
+          // Rates are only needed to compare amounts in one currency.
+          rates <- if (f.currency.isDefined) catalog.rates() else Async[F].pure(Nil)
+        } yield f.select(txs, ws.map(w => w.id -> w).toMap, FxTable(rates))
+
+      /** What the owner has, to check a new transaction against. */
+      private def ownedBy(owner: UserId, purchases: List[TransactionId]): F[Drafts.Owned] =
+        (
+          walletRepo.owned(owner),
+          catalog.categories(owner),
+          catalog.payees(owner),
+          catalog.tags(owner),
+          plans.objectives(owner),
+          plans.rules(owner),
+          txRepo.byIds(purchases)
+        ).mapN(Drafts.Owned.apply)
+
+      private def now: F[Instant] = Async[F].delay(Instant.now())
 
       def addTransaction(owner: UserId, b: NewTransaction): F[Either[BudgetError, Transaction]] =
         (for {
           id  <- lift(uuid)
-          now <- lift(Async[F].delay(Instant.now()))
-          t   <- prepare(owner, TransactionId.assume(id), b, now, None)
+          at  <- lift(now)
+          has <- lift(ownedBy(owner, Drafts.refunded(b)))
+          t   <- EitherT.fromEither[F](Drafts.transaction(owner, TransactionId.assume(id), b, has, at, None))
           out <- lift(txRepo.insert(t))
         } yield out).value
 
@@ -333,24 +293,118 @@ object MoneyService {
       def updateTransaction(owner: UserId, id: TransactionId, b: NewTransaction): F[Either[BudgetError, Transaction]] =
         (for {
           old <- findOwned(owner, id)
-          t   <- prepare(owner, id, b, old.createdAt, old.importKey)
-          out <- EitherT.fromOptionF(
-            txRepo.replace(
-              t.copy(
-                scheduleId = old.scheduleId,
-                dueDate = old.dueDate,
-                // Left out, an edit keeps an earlier exclusion and takes one from a rule.
-                excludeFromStats = b.excludeFromStats.getOrElse(old.excludeFromStats || t.excludeFromStats)
-              )
-            ),
-            BudgetError.TransactionNotFound(id): BudgetError
-          )
+          at  <- lift(now)
+          has <- lift(ownedBy(owner, Drafts.refunded(b)))
+          t   <- EitherT.fromEither[F](Drafts.transaction(owner, id, b, has, at, Some(old)))
+          out <- EitherT.fromOptionF(txRepo.replace(t), BudgetError.TransactionNotFound(id): BudgetError)
         } yield out).value
+
+      // ---- review ----
+
+      private def bulk(ids: List[TransactionId]): R[Unit] =
+        check(ids.nonEmpty, BudgetError.Invalid("ids must not be empty")) *>
+          check(ids.distinct.size <= MaxBulk, BudgetError.Invalid(s"at most $MaxBulk transactions at once"))
+
+      def review(owner: UserId, limit: Int): F[Review] =
+        for {
+          ws    <- walletRepo.owned(owner)
+          n     <- txRepo.waitingCount(ws.map(_.id))
+          items <- txRepo.waiting(ws.map(_.id), limit)
+          apart = Transfers.MaxDaysApart.toLong
+          near <-
+            if (items.isEmpty) Async[F].pure(Nil)
+            else suggestions(owner, ws, Period(items.map(_.date).min.minusDays(apart), items.map(_.date).max.plusDays(apart)), 0)
+          byTx = near.flatMap(m => List(m.expense.id -> m, m.income.id -> m)).toMap
+        } yield Review(
+          n,
+          items.map(t => ReviewItem(t, t.kind != TxKind.Transfer && t.categoryId.isEmpty && t.splits.isEmpty, byTx.get(t.id)))
+        )
+
+      def markReviewed(owner: UserId, ids: List[TransactionId]): F[Either[BudgetError, Int]] =
+        (bulk(ids) *> lift(walletRepo.owned(owner).flatMap(ws => txRepo.markReviewed(ids.distinct, ws.map(_.id))))).value
+
+      // ---- transfers ----
+
+      private def suggestions(owner: UserId, ws: List[Wallet], p: Period, minScore: Int): F[List[TransferMatch]] =
+        for {
+          txs      <- txRepo.between(ws.map(_.id), p.from, p.to)
+          refunded <- txRepo.refundedAmong(txs.map(_.id))
+          rejected <- txRepo.rejected(owner, MaxRejectedKept)
+          rates    <- catalog.rates()
+        } yield Transfers.suggest(
+          txs.filter(_.ownerId == owner),
+          ws.map(w => w.id -> w).toMap,
+          FxTable(rates),
+          refunded,
+          rejected.map((e, i, _) => (e, i)).toSet,
+          minScore
+        )
+
+      def transferSuggestions(owner: UserId, p: Period, minScore: Int, limit: Int): F[List[TransferMatch]] =
+        walletRepo.owned(owner).flatMap(ws => suggestions(owner, ws, p, minScore)).map(_.take(limit))
+
+      private def pairs(ps: List[TransferPair]): R[List[TransferPair]] =
+        check(ps.nonEmpty, BudgetError.Invalid("pairs must not be empty")) *>
+          check(ps.distinct.size <= MaxPairs, BudgetError.Invalid(s"at most $MaxPairs pairs at once")).as(ps.distinct)
+
+      /** `owner`'s own transactions among `ids`, by id. */
+      private def mine(owner: UserId, ids: List[TransactionId]): F[Map[TransactionId, Transaction]] =
+        (walletRepo.owned(owner), txRepo.byIds(ids.distinct)).mapN { (ws, txs) =>
+          val own = ws.map(_.id).toSet
+          txs.filter(t => t.ownerId == owner && own(t.walletId)).map(t => t.id -> t).toMap
+        }
+
+      def linkTransfers(owner: UserId, ps: List[TransferPair]): F[Either[BudgetError, LinkedTransfers]] =
+        (for {
+          wanted   <- pairs(ps)
+          found    <- lift(mine(owner, wanted.flatMap(p => List(p.expenseId, p.incomeId))))
+          refunded <- lift(txRepo.refundedAmong(found.keys.toList))
+          done     <- lift(wanted.traverse { p =>
+            val merged = for {
+              e <- found.get(p.expenseId)
+              i <- found.get(p.incomeId)
+              t <- Transfers.merge(e, i, refunded).toOption
+            } yield txRepo.linkTransfer(e, i, t)
+            merged.getOrElse(Async[F].pure(false))
+          })
+          linked = done.count(identity)
+        } yield LinkedTransfers(linked, wanted.size - linked)).value
+
+      def rejectTransfers(owner: UserId, ps: List[TransferPair]): F[Either[BudgetError, Int]] =
+        (for {
+          wanted <- pairs(ps)
+          own    <- lift(mine(owner, wanted.flatMap(p => List(p.expenseId, p.incomeId))))
+          at     <- lift(now)
+          valid = wanted.filter(p => own.contains(p.expenseId) && own.contains(p.incomeId)).map(p => (p.expenseId, p.incomeId))
+          n <- lift(txRepo.reject(owner, valid, at))
+        } yield n).value
+
+      def rejectedTransfers(owner: UserId): F[List[RejectedTransfer]] =
+        for {
+          ps  <- txRepo.rejected(owner, MaxRejectedListed)
+          own <- mine(owner, ps.flatMap((e, i, _) => List(e, i)))
+        } yield ps.flatMap((e, i, at) => (own.get(e), own.get(i)).mapN((x, y) => RejectedTransfer(x, y, at)))
+
+      def restoreRejected(owner: UserId, p: TransferPair): F[Either[BudgetError, Unit]] =
+        txRepo.unreject(owner, p.expenseId, p.incomeId).map(gone => Either.cond(gone, (), BudgetError.TransactionNotFound(p.expenseId)))
+
+      def toTransfers(owner: UserId, ids: List[TransactionId], wallet: WalletId, dryRun: Boolean): F[Either[BudgetError, BulkTransfer]] =
+        (for {
+          _        <- bulk(ids)
+          other    <- ownedWallet(owner, wallet)
+          ws       <- lift(walletRepo.owned(owner))
+          own      <- lift(mine(owner, ids))
+          refunded <- lift(txRepo.refundedAmong(ids.distinct))
+          byId               = ws.map(w => w.id -> w).toMap
+          (reasons, changed) = ids.distinct.partitionMap(id =>
+            own.get(id).toRight(NotATransfer.NotFound).flatMap(Transfers.withWallet(_, other, byId, refunded))
+          )
+          _ <- lift(if (dryRun) Async[F].unit else txRepo.replaceAll(changed))
+        } yield BulkTransfer(changed.size, reasons.groupMapReduce(_.key)(_ => 1)(_ + _), !dryRun)).value
 
       def setExcludeFromStats(owner: UserId, ids: List[TransactionId], excluded: Boolean): F[Either[BudgetError, Int]] =
         (for {
-          _  <- check(ids.nonEmpty, BudgetError.Invalid("ids must not be empty"))
-          _  <- check(ids.distinct.size <= MaxBulk, BudgetError.Invalid(s"at most $MaxBulk transactions at once"))
+          _  <- bulk(ids)
           ws <- lift(walletRepo.owned(owner))
           n  <- lift(txRepo.setExcludeFromStats(ids.distinct, ws.map(_.id), excluded))
         } yield n).value
@@ -372,8 +426,8 @@ object MoneyService {
           item <- EitherT.fromOptionF(txRepo.trashedOne(owner, id), BudgetError.TransactionNotFound(id): BudgetError)
           t = item.transaction
           // The purchase a refund gave back may be gone for good; the refund then stays plain income.
-          refundOf <- lift(t.refundOf.flatTraverse(r => txRepo.find(r).map(_.map(_.id))))
-          out      <- EitherT.fromOptionF(txRepo.restore(t.copy(refundOf = refundOf)), BudgetError.RestoreBlocked(id): BudgetError)
+          known <- lift(txRepo.byIds(t.refunded).map(_.map(_.id).toSet))
+          out   <- EitherT.fromOptionF(txRepo.restore(t.keepingRefundsOf(known)), BudgetError.RestoreBlocked(id): BudgetError)
         } yield out).value
 
       def emptyTrash(owner: UserId): F[Int] =
@@ -395,9 +449,10 @@ object MoneyService {
           ps <- lift(catalog.payees(owner))
           ts <- lift(catalog.tags(owner))
           _  <- b.actions.traverse_ {
-            case Action.SetCategory(c) => check(cs.exists(_.id == c), BudgetError.CategoryNotFound(c))
-            case Action.SetPayee(p)    => check(ps.exists(_.id == p), BudgetError.PayeeNotFound(p))
-            case Action.AddTags(ids)   => ids.traverse_(t => check(ts.exists(_.id == t), BudgetError.TagNotFound(t)))
+            case Action.SetCategory(c) =>
+              EitherT.fromEither[F](cs.find(_.id == c).toRight(BudgetError.CategoryNotFound(c)).flatMap(Drafts.usable(_)))
+            case Action.SetPayee(p)  => check(ps.exists(_.id == p), BudgetError.PayeeNotFound(p))
+            case Action.AddTags(ids) => ids.traverse_(t => check(ts.exists(_.id == t), BudgetError.TagNotFound(t)))
             case Action.SetNote(_, _) | Action.ExcludeFromStats => EitherT.rightT[F, BudgetError](())
           }
           rs   <- lift(plans.rules(owner))
@@ -422,12 +477,13 @@ object MoneyService {
 
       def runRuleOnHistory(owner: UserId, id: RuleId, apply: Boolean): F[Either[BudgetError, RuleRun]] =
         (for {
-          rule <- EitherT(plans.rules(owner).map(_.find(_.id == id).toRight(BudgetError.RuleNotFound(id))))
+          cs   <- lift(catalog.categories(owner))
+          rule <- EitherT(plans.rules(owner).map(rs => Rules.usable(rs, cs).find(_.id == id).toRight(BudgetError.RuleNotFound(id))))
           ws   <- lift(walletRepo.owned(owner))
           txs  <- lift(txRepo.forWallets(ws.map(_.id)))
           matched = txs.filter(t => t.ownerId == owner && Rules.matches(rule, t))
           changed = matched.map(Rules.applyTo(rule, _)).zip(matched).collect { case (after, before) if after != before => after }
-          _ <- if (apply) lift(changed.traverse_(txRepo.replace) *> plans.recordMatches(rule.id, changed.size.toLong))
+          _ <- if (apply) lift(txRepo.replaceAll(changed) *> plans.recordMatches(rule.id, changed.size.toLong))
           else EitherT.rightT[F, BudgetError](())
         } yield RuleRun(matched.size, changed.size, apply, changed)).value
 
@@ -450,47 +506,11 @@ object MoneyService {
               catalog.ensureCategory(Category(CategoryId.assume(id), owner, Title.assume(n.take(200)), k, None, None, archived = false))
             )
           })
-          cats  <- lift(catalog.categories(owner))
-          ps    <- lift(catalog.payees(owner))
-          rules <- lift(plans.rules(owner))
-          now   <- lift(Async[F].delay(Instant.now()))
-          rows  <- lift(fresh.traverse { r =>
-            val kind  = if (r.kind == TxKind.Income) CategoryKind.Income else CategoryKind.Expense
-            val cat   = r.category.flatMap(n => cats.find(c => c.name.equalsIgnoreCase(n) && c.kind == kind)).map(_.id)
-            val payee =
-              r.payee.flatMap(n => ps.find(p => p.name.equalsIgnoreCase(n))).orElse(Payees.find(ps, r.title))
-            uuid.map { id =>
-              val t = Transaction(
-                TransactionId.assume(id),
-                owner,
-                w.id,
-                r.kind,
-                r.amountMinor,
-                r.date,
-                r.title,
-                r.note,
-                cat.orElse(payee.flatMap(_.defaultCategoryId)),
-                if (cat.isDefined) CategorySource.Manual
-                else if (payee.flatMap(_.defaultCategoryId).isDefined) CategorySource.Payee else CategorySource.Unset,
-                payee.map(_.id),
-                Nil,
-                Nil,
-                None,
-                None,
-                None,
-                None,
-                None,
-                None,
-                Nil,
-                Some(r.key(w.id)),
-                owner,
-                now
-              )
-              Rules.run(rules, t)._1
-            }
-          })
+          has      <- lift(ownedBy(owner, Nil))
+          at       <- lift(now)
+          rows     <- lift(fresh.traverse(r => uuid.map(id => Drafts.imported(owner, TransactionId.assume(id), w, r, has, at))))
           recorded <- if (dryRun) EitherT.rightT[F, BudgetError](Option.empty[ImportRecord])
-          else lift(uuid.flatMap(id => importRepo.record(ImportId.assume(id), owner, w.id, parsed.rows.size, rows, now)))
+          else lift(uuid.flatMap(id => importRepo.record(ImportId.assume(id), owner, w.id, parsed.rows.size, rows, at)))
           inserted = if (dryRun) rows.size else recorded.fold(0)(_.imported)
         } yield ImportReport(parsed.rows.size, inserted, parsed.rows.size - inserted, missing.map(_._1), Nil, recorded.map(_.id))).value
       }

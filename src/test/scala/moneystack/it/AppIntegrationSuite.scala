@@ -36,7 +36,7 @@ class AppIntegrationSuite extends moneystack.testkit.PostgresSuite[HealthRoutes[
                  + (SELECT count(*) FROM flyway_history_app WHERE version = '6' AND success)"""
       )
     } yield {
-      assertEquals(fkIndexes, 29L)
+      assertEquals(fkIndexes, 32L)
       assertEquals(invalid, 0L)
       assertEquals(applied, 4L)
     }

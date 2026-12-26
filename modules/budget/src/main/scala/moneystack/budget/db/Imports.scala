@@ -84,10 +84,13 @@ object Imports {
       // FOR UPDATE, not FOR NO KEY UPDATE: the undo deletes this row.
       sql"SELECT id FROM budget.imports WHERE id = $importIdC AND owner_id = $userIdC FOR UPDATE".query(importIdC)
 
-    /** The import's wallet is checked too, though its owner is the import's owner already. */
+    /** The import's wallet is checked too, though its owner is the import's owner already. It is the receiving one for an imported
+      * income that became a transfer.
+      */
     val deleteAdded: Command[ImportId] =
       sql"""DELETE FROM budget.transactions t USING budget.import_transactions x, budget.imports i
-            WHERE x.transaction_id = t.id AND x.import_id = i.id AND t.wallet_id = i.wallet_id AND i.id = $importIdC""".command
+            WHERE x.transaction_id = t.id AND x.import_id = i.id AND i.wallet_id IN (t.wallet_id, t.to_wallet_id)
+              AND i.id = $importIdC""".command
 
     val delete: Command[ImportId] = sql"DELETE FROM budget.imports WHERE id = $importIdC".command
   }

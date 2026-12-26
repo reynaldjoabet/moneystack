@@ -162,6 +162,17 @@ object Rules {
       }
     }
 
+  /** `rules` without the actions that would put a transaction in an archived category. */
+  def usable(rules: List[Rule], categories: List[Category]): List[Rule] = {
+    val archived = categories.filter(_.archived).map(_.id).toSet
+    rules.map(r =>
+      r.copy(actions = r.actions.filter {
+        case Action.SetCategory(id) => !archived(id)
+        case _                      => true
+      })
+    )
+  }
+
   /** Runs every matching rule in order; returns the result and the rules that matched. */
   def run(rules: List[Rule], tx: Transaction): (Transaction, List[RuleId]) =
     rules.sortBy(_.position).foldLeft((tx, List.empty[RuleId])) { case ((t, hit), r) =>

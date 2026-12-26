@@ -116,6 +116,11 @@ final class BudgetRoutes(
         )
       )
     ),
+    Method.PUT / "budget" / "categories" / uuid("id") / "default-tags" -> handler((id: UUID, req: Request) =>
+      withBody[BudgetJson.DefaultTagsBody, MoneyService.DefaultTags](req)((u, b) =>
+        money.setDefaultTags(u, CategoryId.assume(id), b.tags, b.applyToExisting.getOrElse(false))
+      )
+    ),
     Method.GET / "budget" / "payees"  -> handler((req: Request) => run(req)(u => money.payees(u))),
     Method.POST / "budget" / "payees" -> handler((req: Request) =>
       withBody[MoneyService.NewPayee, Payee](req, Status.Created)((u, b) => money.createPayee(u, b))
@@ -141,7 +146,13 @@ final class BudgetRoutes(
           q      <- HttpSupport.optional(req, "q")(HttpSupport.text)
           (a, b) <- HttpSupport.period(req)
           l      <- HttpSupport.limit(req)
-          txs    <- money.transactions(u, MoneyService.Filter(ws.flatMap(_.headOption), cat, q, a, b, l))
+          tags   <- HttpSupport.all(req, "tag")(HttpSupport.uuid("tag id", TagId.assume))
+          not    <- HttpSupport.all(req, "excludeTag")(HttpSupport.uuid("tag id", TagId.assume))
+          min    <- HttpSupport.optional(req, "minAmountMinor")(HttpSupport.long)
+          max    <- HttpSupport.optional(req, "maxAmountMinor")(HttpSupport.long)
+          ccy    <- HttpSupport.optional(req, "currency")(s => CurrencyCode.either(s.toUpperCase))
+          txs    <- money.transactions(u, MoneyService.Filter(ws.flatMap(_.headOption), cat, q, a, b, l, tags, not, min, max, ccy))
+            .mapError(failed)
         } yield JsonHelper.ok(txs)
       )
     ),
@@ -167,6 +178,46 @@ final class BudgetRoutes(
         )
       )
     )
+  )
+
+  private def updated(n: Int): Map[String, Int] = Map("updated" -> n)
+
+  private val reviewAndTransfers = Routes(
+    Method.GET / "budget" / "review" -> handler((req: Request) =>
+      authed(auth, req)(u => HttpSupport.limit(req).flatMap(l => money.review(u, l)).map(JsonHelper.ok(_)))
+    ),
+    Method.POST / "budget" / "review" / "done" -> handler((req: Request) =>
+      withBody[BudgetJson.ReviewedBody, Map[String, Int]](req)((u, b) => money.markReviewed(u, b.ids).map(updated))
+    ),
+    // Bulk: makes the listed expenses transfers to a wallet, and the listed income transfers from it.
+    Method.POST / "budget" / "transactions" / "to-transfers" -> handler((req: Request) =>
+      withBody[BudgetJson.ToTransfersBody, MoneyService.BulkTransfer](req)((u, b) =>
+        money.toTransfers(u, b.ids, b.walletId, b.dryRun.getOrElse(false))
+      )
+    ),
+    Method.GET / "budget" / "transfers" / "suggestions" -> handler((req: Request) =>
+      authed(auth, req)(u =>
+        for {
+          (a, b) <- HttpSupport.period(req)
+          score  <- optionalInt(req, "minScore", 0)
+          l      <- HttpSupport.limit(req)
+          out    <- money.transferSuggestions(u, Period(a, b), score, l)
+        } yield JsonHelper.ok(out)
+      )
+    ),
+    Method.POST / "budget" / "transfers" / "link" -> handler((req: Request) =>
+      withBody[BudgetJson.TransferPairsBody, MoneyService.LinkedTransfers](req)((u, b) => money.linkTransfers(u, b.pairs))
+    ),
+    Method.GET / "budget" / "transfers" / "rejected"  -> handler((req: Request) => run(req)(u => money.rejectedTransfers(u))),
+    Method.POST / "budget" / "transfers" / "rejected" -> handler((req: Request) =>
+      withBody[BudgetJson.TransferPairsBody, Map[String, Int]](req)((u, b) => money.rejectTransfers(u, b.pairs).map(updated))
+    ),
+    Method.DELETE / "budget" / "transfers" / "rejected" / uuid("expense") / uuid("income") ->
+      handler((expense: UUID, income: UUID, req: Request) =>
+        noContent(req)(u =>
+          money.restoreRejected(u, MoneyService.TransferPair(TransactionId.assume(expense), TransactionId.assume(income)))
+        )
+      )
   )
 
   private val rules = Routes(
@@ -266,6 +317,22 @@ final class BudgetRoutes(
     Method.POST / "budget" / "schedules" / uuid("id") / "skip" -> handler((id: UUID, req: Request) =>
       run(req)(u => plans.skip(u, ScheduleId.assume(id)).map(next => Map("nextDue" -> next)))
     ),
+    Method.PUT / "budget" / "schedules" / uuid("id") / "next-date" -> handler((id: UUID, req: Request) =>
+      withBody[BudgetJson.NextDateBody, Schedule](req)((u, b) => plans.moveNext(u, ScheduleId.assume(id), b.date))
+    ),
+    // From the first to the last day of this month, unless the caller says otherwise.
+    Method.GET / "budget" / "calendar" -> handler((req: Request) =>
+      authed(auth, req)(u =>
+        for {
+          t    <- HttpSupport.today
+          from <- HttpSupport.withDefault(req, "from", t.withDayOfMonth(1))(HttpSupport.date)
+          to   <- HttpSupport.withDefault(req, "to", YearMonth.from(from).atEndOfMonth)(HttpSupport.date)
+          _    <- ZIO.fail(bad("from must not be after to")).when(from.isAfter(to))
+          ccy  <- currency(req)
+          out  <- plans.calendar(u, Period(from, to), t, ccy).mapBoth(failed, JsonHelper.ok(_))
+        } yield out
+      )
+    ),
     Method.GET / "budget" / "upcoming" -> handler((req: Request) =>
       authed(auth, req)(u =>
         (HttpSupport.today <*> optionalInt(req, "days", 30)).flatMap((t, days) => plans.upcoming(u, t, days.max(0).min(366)))
@@ -339,6 +406,9 @@ final class BudgetRoutes(
     Method.GET / "budget" / "insights" / "unbudgeted" -> handler((req: Request) =>
       insight(req, wallets = false)((u, p, ccy, _) => plans.unbudgeted(u, p, ccy))
     ),
+    Method.GET / "budget" / "insights" / "unbudgeted" / "transactions" -> handler((req: Request) =>
+      insight(req, wallets = false)((u, p, ccy, _) => plans.unbudgetedTransactions(u, p, ccy))
+    ),
     Method.GET / "budget" / "insights" / "recap" -> handler((req: Request) =>
       authed(auth, req)(u =>
         for {
@@ -354,7 +424,8 @@ final class BudgetRoutes(
   )
 
   val routes: Routes[Any, Response] =
-    wallets ++ catalogue ++ transactions ++ rules ++ importsAndTrash ++ budgets ++ schedules ++ objectives ++ insightRoutes
+    wallets ++ catalogue ++ transactions ++ reviewAndTransfers ++ rules ++ importsAndTrash ++ budgets ++ schedules ++ objectives ++
+      insightRoutes
 }
 
 object BudgetRoutes {

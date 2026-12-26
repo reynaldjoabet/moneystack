@@ -104,7 +104,9 @@ object Codecs {
       importKey: Option[String],
       createdBy: UserId,
       createdAt: Instant,
-      excludeFromStats: Boolean
+      excludeFromStats: Boolean,
+      needsReview: Boolean,
+      toImportKey: Option[String]
   ) derives DbCodec {
     def toTransaction(splits: List[Split]): Transaction =
       Transaction(
@@ -131,7 +133,9 @@ object Codecs {
         importKey,
         createdBy,
         createdAt,
-        excludeFromStats
+        excludeFromStats,
+        needsReview,
+        toImportKey
       )
   }
 
@@ -160,7 +164,9 @@ object Codecs {
         t.importKey,
         t.createdBy,
         t.createdAt,
-        t.excludeFromStats
+        t.excludeFromStats,
+        t.needsReview,
+        t.toImportKey
       )
   }
 

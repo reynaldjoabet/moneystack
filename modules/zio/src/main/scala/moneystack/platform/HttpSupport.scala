@@ -57,6 +57,8 @@ object HttpSupport {
 
   def int(s: String): Either[String, Int] = s.toIntOption.toRight(s"invalid number: $s")
 
+  def long(s: String): Either[String, Long] = s.toLongOption.toRight(s"invalid number: $s")
+
   def boolean(s: String): Either[String, Boolean] = s.toBooleanOption.toRight(s"invalid boolean: $s")
 
   def date(s: String): Either[String, LocalDate] =

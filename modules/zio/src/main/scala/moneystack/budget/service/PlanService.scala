@@ -160,6 +160,28 @@ final class PlanService(
       ZIO.fromEither(snap.entries(currency).map(Reports.unbudgeted(bs, _, period, snap.categories)))
     )
 
+  /** The transactions behind [[unbudgeted]], newest first. */
+  def unbudgetedTransactions(owner: UserId, period: Period, currency: CurrencyCode): IO[BudgetError, PeriodTransactions] =
+    (plans.budgets(owner) <&> loader.within(owner, period)).flatMap((bs, snap) =>
+      ZIO.fromEither(snap.entries(currency)).map { es =>
+        val ids = Reports.unbudgetedEntries(bs, es, period, snap.categories).map(_.txId).toSet
+        PeriodTransactions(period, snap.transactions.filter(t => ids(t.id)).sortBy(t => (t.date, t.createdAt)).reverse)
+      }
+    )
+
+  /** `owner`'s unarchived wallets day by day: what happened, what is planned, and the balance that leaves. */
+  def calendar(owner: UserId, p: Period, today: LocalDate, currency: CurrencyCode): IO[BudgetError, BudgetCalendar] =
+    for {
+      _     <- check(p.days <= Calendars.MaxDays, BudgetError.Invalid(s"a calendar has at most ${Calendars.MaxDays} days"))
+      ws    <- wallets.owned(owner).map(_.filterNot(_.archived))
+      ss    <- plans.schedules(owner)
+      snap  <- loader.within(owner, p)
+      moves <- loader.movedByDay(ws, p.to)
+      out   <- ZIO.fromEither(
+        snap.entries(currency, Some(ws.map(_.id))).flatMap(Calendars.build(ws, moves, ss, _, p, today, snap.fx, currency))
+      )
+    } yield out
+
   // ---- schedules ----
 
   def createSchedule(owner: UserId, b: NewSchedule): IO[BudgetError, Schedule] =
@@ -176,6 +198,11 @@ final class PlanService(
       _  <- check(b.remindDaysBefore.forall(d => d >= 0 && d <= 60), BudgetError.Invalid("reminders are 0-60 days ahead"))
       _  <- ZIO.foreachDiscard(b.categoryId)(c =>
         check(cs.exists(x => x.id == c && (x.kind == CategoryKind.Income) == (b.txKind == TxKind.Income)), BudgetError.CategoryNotFound(c))
+      )
+      _ <- ZIO.foreachDiscard(b.categoryId.flatMap(c => cs.find(_.id == c)))(c => ZIO.fromEither(Drafts.usable(c)))
+      _ <- check(
+        !b.lastDayOfMonth.contains(true) || b.frequency == Frequency.Monthly || b.frequency == Frequency.Yearly,
+        BudgetError.Invalid("the last day of the month is for monthly and yearly schedules")
       )
       _   <- ZIO.foreachDiscard(b.payeeId)(p => check(ps.exists(_.id == p), BudgetError.PayeeNotFound(p)))
       id  <- uuid
@@ -201,12 +228,22 @@ final class PlanService(
           b.remindDaysBefore.getOrElse(3),
           0,
           active = true,
-          now
+          now,
+          b.lastDayOfMonth.getOrElse(false)
         )
       )
     } yield out
 
   def setScheduleActive(owner: UserId, id: ScheduleId, active: Boolean): UIO[Option[Schedule]] = plans.setScheduleActive(owner, id, active)
+
+  /** Moves the next payment only, to a day between the ones around it; `None` puts it back on its own day. */
+  def moveNext(owner: UserId, id: ScheduleId, to: Option[LocalDate]): IO[BudgetError, Schedule] =
+    for {
+      s <- owned(owner, id)
+      _ <- found(Periods.nextDue(s), BudgetError.ScheduleFinished(id))
+      _ <- check(to.forall(Periods.canMoveTo(s, _)), BudgetError.Invalid("the date must be between the previous payment and the one after"))
+      moved <- plans.moveNext(owner, id, s.nextIndex, to).someOrFail(BudgetError.Invalid("the schedule changed meanwhile; retry"))
+    } yield moved
 
   def schedules(owner: UserId): UIO[List[ScheduleView]] =
     plans.schedules(owner).map(_.map(s => ScheduleView(s, Periods.nextDue(s), Periods.monthlyCost(s).toLong)))
@@ -235,55 +272,37 @@ final class PlanService(
   private def owned(owner: UserId, id: ScheduleId): IO[BudgetError, Schedule] =
     plans.schedules(owner).flatMap(ss => found(ss.find(_.id == id), BudgetError.ScheduleNotFound(id)))
 
-  /** Records occurrence `s.nextIndex` and moves the schedule on, in one transaction. */
-  private def record(s: Schedule, on: Option[LocalDate], amount: Option[Long]): IO[BudgetError, Transaction] =
-    Periods.nextDue(s) match {
-      case None      => ZIO.fail(BudgetError.ScheduleFinished(s.id))
-      case Some(due) =>
-        for {
-          id  <- uuid
-          now <- Clock.instant
-          t = Transaction(
-            TransactionId.assume(id),
-            s.ownerId,
-            s.walletId,
-            s.txKind,
-            amount.getOrElse(s.amountMinor),
-            on.getOrElse(due),
-            s.title,
-            s.note,
-            s.categoryId,
-            if (s.categoryId.isDefined) CategorySource.Schedule else CategorySource.Unset,
-            s.payeeId,
-            Nil,
-            Nil,
-            None,
-            None,
-            None,
-            None,
-            Some(s.id),
-            Some(due),
-            Nil,
-            None,
-            s.ownerId,
-            now
-          )
-          saved <- Db.transactE(xa) {
-            val already = BudgetError.AlreadyRecorded(s.id, due)
-            Transactions.insertIfNew(t) match {
-              case None        => Left(already)
-              case Some(saved) => Either.cond(Plans.advance(s.id, s.nextIndex, s.nextIndex + 1), saved, already)
-            }
-          }
-        } yield saved
-    }
+  /**
+   * Records occurrence `s.nextIndex` and moves the schedule on, in one transaction. `auto` marks a payment nobody
+   * confirmed, which waits for review.
+   */
+  private def record(
+      s: Schedule,
+      on: Option[LocalDate],
+      amount: Option[Long],
+      categories: List[Category],
+      auto: Boolean
+  ): IO[BudgetError, Transaction] =
+    for {
+      id       <- uuid
+      now      <- Clock.instant
+      (day, t) <- found(Drafts.payment(s, TransactionId.assume(id), on, amount, categories, auto, now), BudgetError.ScheduleFinished(s.id))
+      saved    <- Db.transactE(xa) {
+        val already = BudgetError.AlreadyRecorded(s.id, day)
+        Transactions.insertIfNew(t) match {
+          case None        => Left(already)
+          case Some(saved) => Either.cond(Plans.advance(s.id, s.nextIndex, s.nextIndex + 1), saved, already)
+        }
+      }
+    } yield saved
 
   /** Records the next occurrence as a transaction (optionally on another date or for another amount). */
   def pay(owner: UserId, id: ScheduleId, on: Option[LocalDate], amountMinor: Option[Long]): IO[BudgetError, Transaction] =
     for {
-      s <- owned(owner, id)
-      _ <- check(amountMinor.forall(_ > 0), BudgetError.Invalid("the amount must be positive"))
-      t <- record(s, on, amountMinor)
+      s  <- owned(owner, id)
+      _  <- check(amountMinor.forall(_ > 0), BudgetError.Invalid("the amount must be positive"))
+      cs <- catalog.categories(owner)
+      t  <- record(s, on, amountMinor, cs, auto = false)
     } yield t
 
   def skip(owner: UserId, id: ScheduleId): IO[BudgetError, Option[LocalDate]] =
@@ -292,22 +311,21 @@ final class PlanService(
       _     <- found(Periods.nextDue(s), BudgetError.ScheduleFinished(id))
       moved <- Db.transact(xa)(Plans.advance(s.id, s.nextIndex, s.nextIndex + 1))
       _     <- check(moved, BudgetError.Invalid("the schedule changed meanwhile; retry"))
-    } yield Periods.nextDue(s.copy(nextIndex = s.nextIndex + 1))
+    } yield Periods.nextDue(s.advanced)
 
   /** Records every auto-pay occurrence due on or before `asOf`; safe to run repeatedly. */
-  def processDue(owner: UserId, asOf: LocalDate): UIO[Int] =
-    plans.schedules(owner).flatMap { ss =>
-      ZIO.foreach(ss.filter(s => s.active && s.autoPay)) { s =>
-        // Pay one occurrence at a time from the latest state until nothing is due.
-        def loop(cur: Schedule, n: Int): UIO[Int] =
-          Periods.nextDue(cur).filter(!_.isAfter(asOf)) match {
-            case None    => ZIO.succeed(n)
-            case Some(_) =>
-              record(cur, None, None).foldZIO(_ => ZIO.succeed(n), _ => loop(cur.copy(nextIndex = cur.nextIndex + 1), n + 1))
-          }
-        loop(s, 0)
-      }.map(_.sum)
-    }
+  def processDue(owner: UserId, asOf: LocalDate): UIO[Int] = (plans.schedules(owner) <&> catalog.categories(owner)).flatMap { (ss, cs) =>
+    ZIO.foreach(ss.filter(s => s.active && s.autoPay)) { s =>
+      // Pay one occurrence at a time from the latest state until nothing is due.
+      def loop(cur: Schedule, n: Int): UIO[Int] =
+        Periods.nextDue(cur).filter(!_.isAfter(asOf)) match {
+          case None    => ZIO.succeed(n)
+          case Some(_) =>
+            record(cur, None, None, cs, auto = true).foldZIO(_ => ZIO.succeed(n), _ => loop(cur.advanced, n + 1))
+        }
+      loop(s, 0)
+    }.map(_.sum)
+  }
 
   def subscriptionCost(owner: UserId, currency: CurrencyCode, asOf: LocalDate): IO[BudgetError, SubscriptionCost] =
     (plans.schedules(owner) <&> loader.reference(owner)).flatMap { (ss, snap) =>

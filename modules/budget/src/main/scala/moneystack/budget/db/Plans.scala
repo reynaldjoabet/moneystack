@@ -30,6 +30,9 @@ trait Plans[F[_]] {
   def advanceIn(s: Session[F], id: ScheduleId, expected: Int, next: Int): F[Boolean]
   def setScheduleActive(owner: UserId, id: ScheduleId, active: Boolean): F[Option[Schedule]]
 
+  /** Moves occurrence `index`, if it is still the next one, to another day, or back to its own with `None`. */
+  def moveNext(owner: UserId, id: ScheduleId, index: Int, to: Option[LocalDate]): F[Option[Schedule]]
+
   def createObjective(o: Objective): F[Objective]
   def objectives(owner: UserId): F[List[Objective]]
   def setObjectiveArchived(owner: UserId, id: ObjectiveId, archived: Boolean): F[Option[Objective]]
@@ -97,6 +100,9 @@ object Plans {
     def setScheduleActive(owner: UserId, id: ScheduleId, active: Boolean): F[Option[Schedule]] =
       pool.use(_.prepare(Q.setScheduleActive).flatMap(_.option((active, id, owner))))
 
+    def moveNext(owner: UserId, id: ScheduleId, index: Int, to: Option[LocalDate]): F[Option[Schedule]] =
+      pool.use(_.prepare(Q.moveNext).flatMap(_.option((to, id, owner, index))))
+
     def createObjective(o: Objective): F[Objective] = pool.use(_.prepare(Q.insertObjective).flatMap(_.unique(o)))
 
     def objectives(owner: UserId): F[List[Objective]] = pool.use(_.prepare(Q.objectives).flatMap(_.stream(owner, 64).compile.toList))
@@ -152,7 +158,7 @@ object Plans {
 
     private val scheduleCols =
       sql"""id, owner_id, kind, title, wallet_id, tx_kind, amount_minor, category_id, payee_id, note, frequency, every,
-            start_date, end_date, max_occurrences, auto_pay, remind_days_before, next_index, active, created_at"""
+            start_date, end_date, max_occurrences, auto_pay, remind_days_before, next_index, active, created_at, last_day_of_month, moved_to"""
 
     val insertSchedule: Query[Schedule, Schedule] =
       sql"INSERT INTO budget.schedules ($scheduleCols) VALUES ${scheduleC.values} RETURNING $scheduleCols".query(scheduleC)
@@ -161,10 +167,14 @@ object Plans {
       sql"SELECT $scheduleCols FROM budget.schedules WHERE owner_id = $userIdC ORDER BY title".query(scheduleC)
 
     val advance: Command[(Int, ScheduleId, Int)] =
-      sql"UPDATE budget.schedules SET next_index = $int4 WHERE id = $scheduleIdC AND next_index = $int4".command
+      sql"UPDATE budget.schedules SET next_index = $int4, moved_to = NULL WHERE id = $scheduleIdC AND next_index = $int4".command
 
     val setScheduleActive: Query[(Boolean, ScheduleId, UserId), Schedule] =
       sql"""UPDATE budget.schedules SET active = $bool WHERE id = $scheduleIdC AND owner_id = $userIdC
+            RETURNING $scheduleCols""".query(scheduleC)
+
+    val moveNext: Query[(Option[LocalDate], ScheduleId, UserId, Int), Schedule] =
+      sql"""UPDATE budget.schedules SET moved_to = ${date.opt} WHERE id = $scheduleIdC AND owner_id = $userIdC AND next_index = $int4
             RETURNING $scheduleCols""".query(scheduleC)
 
     private val objectiveCols = sql"id, owner_id, kind, name, target_minor, currency, due_date, counterparty, archived, created_at"

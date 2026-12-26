@@ -185,7 +185,8 @@ object Reports {
   ): Either[BudgetError, List[Entry]] = {
     val byId = txs.map(t => t.id -> t).toMap
     // A refund of an excluded purchase is left out too, so the category's spending can't go negative.
-    def excluded(t: Transaction) = t.excludeFromStats || t.refundOf.flatMap(byId.get).exists(_.excludeFromStats)
+    def ofExcluded(purchase: Option[TransactionId]) = purchase.flatMap(byId.get).exists(_.excludeFromStats)
+    def excluded(t: Transaction)                    = t.excludeFromStats || ofExcluded(t.refundOf)
     txs.filter(t => t.kind != TxKind.Transfer && !excluded(t)).foldLeft[Either[BudgetError, List[Entry]]](Right(Nil)) { (acc, t) =>
       val ccy           = wallets.get(t.walletId).map(_.currency).getOrElse(currency)
       def conv(x: Long) = convert(fx, x, ccy, currency, t.date)
@@ -206,12 +207,19 @@ object Reports {
               ) :: list
             )
           case (kind, _) =>
-            val ck    = if (kind == TxKind.Income) CategoryKind.Income else CategoryKind.Expense
+            val ck =
+              if (kind == TxKind.Income) CategoryKind.Income else CategoryKind.Expense
+            def entry(k: CategoryKind, cat: Option[CategoryId], amt: Long, tags: List[TagId]) =
+              conv(amt).map(a => Entry(t.id, t.date, t.walletId, k, cat, t.payeeId, a, t.excludedBudgets, tags))
             val parts =
-              if (t.splits.nonEmpty) t.splits.map(s => (Option(s.categoryId), s.amountMinor)) else List((t.categoryId, t.amountMinor))
-            parts.foldLeft[Either[BudgetError, List[Entry]]](Right(list)) { case (l, (cat, amt)) =>
-              l.flatMap(xs => conv(amt).map(a => Entry(t.id, t.date, t.walletId, ck, cat, t.payeeId, a, t.excludedBudgets, t.tags) :: xs))
-            }
+              if (t.splits.isEmpty) List(entry(ck, t.categoryId, t.amountMinor, t.tags))
+              else
+                t.splits.filterNot(s => ofExcluded(s.refundOf)).map { s =>
+                  val tags = (t.tags ++ s.tags).distinct
+                  if (s.refundOf.isDefined) entry(CategoryKind.Expense, Some(s.categoryId), -s.amountMinor, tags)
+                  else entry(ck, Some(s.categoryId), s.amountMinor, tags)
+                }
+            parts.sequence.map(_.reverse ++ list)
         }
       }
     }.map(_.reverse)
@@ -405,14 +413,17 @@ object Reports {
    * Spending in `p` that none of `budgets` counts, by category: what has no budget yet. A budget covers only the days
    * it runs; income budgets and archived ones cover nothing.
    */
-  def unbudgeted(budgets: List[Budget], es: List[Entry], p: Period, categories: List[Category]): List[CategoryTotal] = {
+  def unbudgeted(budgets: List[Budget], es: List[Entry], p: Period, categories: List[Category]): List[CategoryTotal] =
+    byCategory(unbudgetedEntries(budgets, es, p, categories), p, CategoryKind.Expense, categories)
+
+  /** The entries behind [[unbudgeted]]. */
+  def unbudgetedEntries(budgets: List[Budget], es: List[Entry], p: Period, categories: List[Category]): List[Entry] = {
     val spending = budgets.filter(b => !b.income && !b.archived)
       .map(b => (b, expand(b.categoryIds, categories), expand(b.excludedCategoryIds, categories)))
-    val left = within(es, p).filter(e =>
+    within(es, p).filter(e =>
       e.kind == CategoryKind.Expense &&
         !spending.exists { case (b, in, out) => Periods.periodOf(b, e.date).isDefined && covers(b, e, in, out) }
     )
-    byCategory(left, p, CategoryKind.Expense, categories)
   }
 
   /**

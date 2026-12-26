@@ -56,18 +56,22 @@ final class BudgetRoutes[F[_]: Async](
     def unapply(s: String): Option[LocalDate] = scala.util.Try(LocalDate.parse(s)).toOption
   }
 
-  private object TagParam       extends OptionalMultiQueryParamDecoderMatcher[TagId]("tag")
-  private object CategoryParam  extends OptionalValidatingQueryParamDecoderMatcher[CategoryId]("category")
-  private object SearchParam    extends OptionalQueryParamDecoderMatcher[String]("q")
-  private object CurrencyParam  extends OptionalValidatingQueryParamDecoderMatcher[CurrencyCode]("currency")
-  private object KindParam      extends OptionalValidatingQueryParamDecoderMatcher[CategoryKind]("kind")
-  private object BucketParam    extends OptionalValidatingQueryParamDecoderMatcher[Bucket]("bucket")
-  private object MonthParam     extends OptionalValidatingQueryParamDecoderMatcher[YearMonth]("month")
-  private object DaysParam      extends OptionalQueryParamDecoderMatcher[Int]("days")
-  private object PeriodsParam   extends OptionalQueryParamDecoderMatcher[Int]("periods")
-  private object DryRunParam    extends OptionalQueryParamDecoderMatcher[Boolean]("dryRun")
-  private object ApplyParam     extends OptionalQueryParamDecoderMatcher[Boolean]("apply")
-  private object TransfersParam extends OptionalQueryParamDecoderMatcher[Boolean]("transfers")
+  private object TagParam        extends OptionalMultiQueryParamDecoderMatcher[TagId]("tag")
+  private object CategoryParam   extends OptionalValidatingQueryParamDecoderMatcher[CategoryId]("category")
+  private object ExcludeTagParam extends OptionalMultiQueryParamDecoderMatcher[TagId]("excludeTag")
+  private object MinAmountParam  extends OptionalValidatingQueryParamDecoderMatcher[Long]("minAmountMinor")
+  private object MaxAmountParam  extends OptionalValidatingQueryParamDecoderMatcher[Long]("maxAmountMinor")
+  private object MinScoreParam   extends OptionalValidatingQueryParamDecoderMatcher[Int]("minScore")
+  private object SearchParam     extends OptionalQueryParamDecoderMatcher[String]("q")
+  private object CurrencyParam   extends OptionalValidatingQueryParamDecoderMatcher[CurrencyCode]("currency")
+  private object KindParam       extends OptionalValidatingQueryParamDecoderMatcher[CategoryKind]("kind")
+  private object BucketParam     extends OptionalValidatingQueryParamDecoderMatcher[Bucket]("bucket")
+  private object MonthParam      extends OptionalValidatingQueryParamDecoderMatcher[YearMonth]("month")
+  private object DaysParam       extends OptionalQueryParamDecoderMatcher[Int]("days")
+  private object PeriodsParam    extends OptionalQueryParamDecoderMatcher[Int]("periods")
+  private object DryRunParam     extends OptionalQueryParamDecoderMatcher[Boolean]("dryRun")
+  private object ApplyParam      extends OptionalQueryParamDecoderMatcher[Boolean]("apply")
+  private object TransfersParam  extends OptionalQueryParamDecoderMatcher[Boolean]("transfers")
 
   protected def failed(err: BudgetError): F[Response[F]] = {
     import BudgetError.*
@@ -88,6 +92,11 @@ final class BudgetRoutes[F[_]: Async](
   private def walletsOf(p: cats.data.Validated[cats.data.NonEmptyList[ParseFailure], List[WalletId]])
       : Either[String, Option[List[WalletId]]] =
     p.toEither.leftMap(_.head.sanitized).map(ws => Option.when(ws.nonEmpty)(ws))
+
+  /** Every value of a repeated parameter. */
+  private def many[A](p: cats.data.ValidatedNel[ParseFailure, List[A]]): Either[String, List[A]] = p.toEither.leftMap(_.head.sanitized)
+
+  private def updated(n: Int): F[Response[F]] = Ok(Map("updated" -> n).asJson)
 
   /** Period, currency and wallet filter, the arguments most insight routes share. */
   private def scoped(
@@ -151,6 +160,13 @@ final class BudgetRoutes[F[_]: Async](
         decoded[BudgetJson.ArchiveBody](req)(b => money.setCategoryArchived(u, id, b.archived).flatMap(_.fold(NotFound())(Ok(_))))
       )
 
+    case req @ PUT -> Root / "budget" / "categories" / CategoryIdVar(id) / "default-tags" =>
+      authed(req)(u =>
+        decoded[BudgetJson.DefaultTagsBody](req)(b =>
+          money.setDefaultTags(u, id, b.tags, b.applyToExisting.getOrElse(false)).flatMap(respond(_)(Ok(_)))
+        )
+      )
+
     case req @ GET -> Root / "budget" / "payees" =>
       authed(req)(u => money.payees(u).flatMap(Ok(_)))
 
@@ -172,13 +188,15 @@ final class BudgetRoutes[F[_]: Async](
     // ---- transactions ----
 
     case req @ GET -> Root / "budget" / "transactions" :?
-        WalletParam(w) +& CategoryParam(c) +& SearchParam(q) +& From(from) +& To(to) +& Limit(l) =>
+        WalletParam(w) +& CategoryParam(c) +& SearchParam(q) +& From(from) +& To(to) +& Limit(l) +& TagParam(tg) +&
+        ExcludeTagParam(not) +& MinAmountParam(min) +& MaxAmountParam(max) +& CurrencyParam(ccy) =>
       authed(req)(u =>
-        (walletsOf(w), optParam(c)).tupled.fold(
+        (walletsOf(w), optParam(c), many(tg), many(not), optParam(min), optParam(max), optParam(ccy)).tupled.fold(
           bad,
-          { case (ws, cat) =>
+          { case (ws, cat, tags, without, least, most, cur) =>
             period(from, to)((a, b) =>
-              money.transactions(u, MoneyService.Filter(ws.flatMap(_.headOption), cat, q, a, b, limit(l))).flatMap(Ok(_))
+              money.transactions(u, MoneyService.Filter(ws.flatMap(_.headOption), cat, q, a, b, limit(l), tags, without, least, most, cur))
+                .flatMap(respond(_)(Ok(_)))
             )
           }
         )
@@ -203,6 +221,42 @@ final class BudgetRoutes[F[_]: Async](
 
     case req @ GET -> Root / "budget" / "export" :? From(from) +& To(to) =>
       authed(req)(u => period(from, to)((a, b) => money.exportCsv(u, a, b).flatMap(csv)))
+
+    // ---- review & transfers ----
+
+    case req @ GET -> Root / "budget" / "review" :? Limit(l) =>
+      authed(req)(u => money.review(u, limit(l)).flatMap(Ok(_)))
+
+    case req @ POST -> Root / "budget" / "review" / "done" =>
+      authed(req)(u => decoded[BudgetJson.ReviewedBody](req)(b => money.markReviewed(u, b.ids).flatMap(respond(_)(updated))))
+
+    // Bulk: makes the listed expenses transfers to a wallet, and the listed income transfers from it.
+    case req @ POST -> Root / "budget" / "transactions" / "to-transfers" =>
+      authed(req)(u =>
+        decoded[BudgetJson.ToTransfersBody](req)(b =>
+          money.toTransfers(u, b.ids, b.walletId, b.dryRun.getOrElse(false)).flatMap(respond(_)(Ok(_)))
+        )
+      )
+
+    case req @ GET -> Root / "budget" / "transfers" / "suggestions" :? From(from) +& To(to) +& MinScoreParam(score) +& Limit(l) =>
+      authed(req)(u =>
+        optParam(score).fold(
+          bad,
+          least => period(from, to)((a, b) => money.transferSuggestions(u, Period(a, b), least.getOrElse(0), limit(l)).flatMap(Ok(_)))
+        )
+      )
+
+    case req @ POST -> Root / "budget" / "transfers" / "link" =>
+      authed(req)(u => decoded[BudgetJson.TransferPairsBody](req)(b => money.linkTransfers(u, b.pairs).flatMap(respond(_)(Ok(_)))))
+
+    case req @ GET -> Root / "budget" / "transfers" / "rejected" =>
+      authed(req)(u => money.rejectedTransfers(u).flatMap(Ok(_)))
+
+    case req @ POST -> Root / "budget" / "transfers" / "rejected" =>
+      authed(req)(u => decoded[BudgetJson.TransferPairsBody](req)(b => money.rejectTransfers(u, b.pairs).flatMap(respond(_)(updated))))
+
+    case req @ DELETE -> Root / "budget" / "transfers" / "rejected" / TransactionIdVar(expense) / TransactionIdVar(income) =>
+      authed(req)(u => money.restoreRejected(u, MoneyService.TransferPair(expense, income)).flatMap(respond(_)(_ => NoContent())))
 
     // ---- rules ----
 
@@ -287,6 +341,22 @@ final class BudgetRoutes[F[_]: Async](
     case req @ POST -> Root / "budget" / "schedules" / ScheduleIdVar(id) / "skip" =>
       authed(req)(u => plans.skip(u, id).flatMap(respond(_)(next => Ok(Map("nextDue" -> next).asJson))))
 
+    case req @ PUT -> Root / "budget" / "schedules" / ScheduleIdVar(id) / "next-date" =>
+      authed(req)(u => decoded[BudgetJson.NextDateBody](req)(b => plans.moveNext(u, id, b.date).flatMap(respond(_)(Ok(_)))))
+
+    // From the first to the last day of this month, unless the caller says otherwise.
+    case req @ GET -> Root / "budget" / "calendar" :? From(from) +& To(to) +& CurrencyParam(c) =>
+      authed(req)(u =>
+        today.flatMap { t =>
+          val range = for {
+            a <- param(from, t.withDayOfMonth(1))
+            b <- param(to, YearMonth.from(a).atEndOfMonth)
+            _ <- Either.cond(!a.isAfter(b), (), "from must not be after to")
+          } yield Period(a, b)
+          range.fold(bad, p => currency(c)(ccy => plans.calendar(u, p, t, ccy).flatMap(respond(_)(Ok(_)))))
+        }
+      )
+
     case req @ GET -> Root / "budget" / "upcoming" :? DaysParam(days) =>
       authed(req)(u => today.flatMap(t => plans.upcoming(u, t, days.getOrElse(30).max(0).min(366)).flatMap(Ok(_))))
 
@@ -368,6 +438,13 @@ final class BudgetRoutes[F[_]: Async](
       authed(req)(u =>
         scoped(from, to, c, cats.data.Validated.validNel[ParseFailure, List[WalletId]](Nil))((p, ccy, _) =>
           plans.unbudgeted(u, p, ccy).flatMap(respond(_)(Ok(_)))
+        )
+      )
+
+    case req @ GET -> Root / "budget" / "insights" / "unbudgeted" / "transactions" :? From(from) +& To(to) +& CurrencyParam(c) =>
+      authed(req)(u =>
+        scoped(from, to, c, cats.data.Validated.validNel[ParseFailure, List[WalletId]](Nil))((p, ccy, _) =>
+          plans.unbudgetedTransactions(u, p, ccy).flatMap(respond(_)(Ok(_)))
         )
       )
 

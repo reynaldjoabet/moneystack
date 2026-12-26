@@ -46,9 +46,11 @@ final class Imports(xa: TransactorZIO) {
     Db.transact(xa) {
       // FOR UPDATE, not FOR NO KEY UPDATE: the undo deletes this row.
       sql"SELECT id FROM budget.imports WHERE id = $id AND owner_id = $owner FOR UPDATE".query[ImportId].run().headOption.map { _ =>
-        // The import's wallet is checked too, though its owner is the import's owner already.
+        // The import's wallet is checked too, though its owner is the import's owner already. It is the receiving one
+        // for an imported income that became a transfer.
         val deleted = sql"""DELETE FROM budget.transactions t USING budget.import_transactions x, budget.imports i
-                            WHERE x.transaction_id = t.id AND x.import_id = i.id AND t.wallet_id = i.wallet_id AND i.id = $id"""
+                            WHERE x.transaction_id = t.id AND x.import_id = i.id AND i.wallet_id IN (t.wallet_id, t.to_wallet_id)
+                            AND i.id = $id"""
           .update.run()
         Db.expectOne(sql"DELETE FROM budget.imports WHERE id = $id".update.run())
         deleted

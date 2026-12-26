@@ -1,7 +1,7 @@
 package moneystack.budget.domain
 
 import java.time.LocalDate
-import java.time.temporal.ChronoUnit
+import java.time.temporal.{ChronoUnit, TemporalAdjusters}
 
 /** An inclusive date range. */
 final case class Period(from: LocalDate, to: LocalDate) {
@@ -51,11 +51,23 @@ object Periods {
     case Frequency.Yearly  => ChronoUnit.YEARS
   }
 
-  /** Due date of occurrence `n`, if the schedule still runs then. */
+  private def regularDate(s: Schedule, n: Int): LocalDate = {
+    val d = s.startDate.plus(n.toLong * s.interval, stepUnit(s.frequency))
+    if (s.lastDayOfMonth) d.`with`(TemporalAdjusters.lastDayOfMonth()) else d
+  }
+
+  /** The date the schedule gives occurrence `n`, if it still runs then. It identifies the occurrence, moved or not. */
+  def scheduled(s: Schedule, n: Int): Option[LocalDate] =
+    Option.when(n >= 0 && s.maxOccurrences.forall(n < _))(regularDate(s, n)).filter(d => s.endDate.forall(!d.isAfter(_)))
+
+  /** Whether the next occurrence can move to `d`: after the occurrence before it, before the one after it. */
+  def canMoveTo(s: Schedule, d: LocalDate): Boolean =
+    scheduled(s, s.nextIndex).isDefined && d.isBefore(regularDate(s, s.nextIndex + 1)) &&
+      (s.nextIndex == 0 || d.isAfter(regularDate(s, s.nextIndex - 1)))
+
+  /** Due date of occurrence `n`, if the schedule still runs then: its scheduled date, or the day it was moved to. */
   def due(s: Schedule, n: Int): Option[LocalDate] =
-    Option.when(n >= 0 && s.maxOccurrences.forall(n < _)) {
-      s.startDate.plus(n.toLong * s.interval, stepUnit(s.frequency))
-    }.filter(d => s.endDate.forall(!d.isAfter(_)))
+    scheduled(s, n).map(d => s.movedTo.filter(m => n == s.nextIndex && canMoveTo(s, m)).getOrElse(d))
 
   def nextDue(s: Schedule): Option[LocalDate] = if (s.active) due(s, s.nextIndex) else None
 

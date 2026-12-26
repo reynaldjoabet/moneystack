@@ -74,19 +74,90 @@ final class Transactions(xa: TransactorZIO) {
   def find(id: TransactionId): UIO[Option[Transaction]] =
     Db.transact(xa) {
       sql"SELECT $Cols FROM budget.transactions WHERE id = $id".query[TransactionRow].run().headOption.map { row =>
-        val splits = sql"""SELECT category_id, amount_minor, note FROM budget.transaction_splits
+        val splits = sql"""SELECT category_id, amount_minor, note, tags, refund_of FROM budget.transaction_splits
                            WHERE transaction_id = $id ORDER BY position""".query[Split].run()
         row.toTransaction(splits.toList)
       }
     }
 
-  /** These transactions, without their splits. */
   def byIds(ids: List[TransactionId]): UIO[List[Transaction]] =
     if (ids.isEmpty) ZIO.succeed(Nil)
+    else Db.transact(xa)(withSplitsOf(sql"SELECT $Cols FROM budget.transactions WHERE id = ANY($ids)".query[TransactionRow].run()))
+
+  /** The newest `limit` transactions in `wallets` that wait for review. */
+  def waiting(wallets: List[WalletId], limit: Int): UIO[List[Transaction]] =
+    if (wallets.isEmpty) ZIO.succeed(Nil)
+    else
+      Db.transact(xa)(withSplitsOf(
+        sql"""SELECT $Cols FROM budget.transactions WHERE needs_review AND wallet_id = ANY($wallets)
+              ORDER BY tx_date DESC, created_at DESC, id LIMIT $limit""".query[TransactionRow].run()
+      ))
+
+  def waitingCount(wallets: List[WalletId]): UIO[Int] =
+    if (wallets.isEmpty) ZIO.succeed(0)
     else
       Db.connect(xa)(
-        sql"SELECT $Cols FROM budget.transactions WHERE id = ANY($ids)".query[TransactionRow].run().toList.map(_.toTransaction(Nil))
+        sql"SELECT count(*)::int4 FROM budget.transactions WHERE needs_review AND wallet_id = ANY($wallets)".query[Int].run().head
       )
+
+  /** Marks those of `ids` that are in `wallets` and wait for review as reviewed; answers how many did. */
+  def markReviewed(ids: List[TransactionId], wallets: List[WalletId]): UIO[Int] =
+    if (ids.isEmpty || wallets.isEmpty) ZIO.succeed(0)
+    else
+      Db.connect(xa)(
+        sql"UPDATE budget.transactions SET needs_review = false WHERE needs_review AND id = ANY($ids) AND wallet_id = ANY($wallets)"
+          .update.run()
+      )
+
+  /** Those of `ids` that some refund gives money back for. */
+  def refundedAmong(ids: List[TransactionId]): UIO[Set[TransactionId]] =
+    if (ids.isEmpty) ZIO.succeed(Set.empty)
+    else
+      Db.connect(xa)(
+        sql"""SELECT refund_of FROM budget.transactions WHERE refund_of = ANY($ids)
+              UNION SELECT refund_of FROM budget.transaction_splits WHERE refund_of = ANY($ids)""".query[TransactionId].run().toSet
+      )
+
+  /**
+   * Replaces `expense` with `transfer` and deletes `income`, its other side. False, changing nothing, if either has
+   * changed since it was read, for example linked by another request. The income always goes first, so that two
+   * requests sharing a transaction wait for each other rather than deadlock.
+   */
+  def linkTransfer(expense: Transaction, income: Transaction, transfer: Transaction): UIO[Boolean] =
+    Db.transactE(xa) {
+      val row     = TransactionRow.of(transfer)
+      val deleted = sql"""DELETE FROM budget.transactions WHERE id = ${income.id} AND kind = 'income'
+                          AND wallet_id = ${income.walletId} AND amount_minor = ${income.amountMinor}""".update.run()
+      val linked = if (deleted == 1) sql"""UPDATE budget.transactions SET ($Cols) = ($row) WHERE id = ${expense.id} AND kind = 'expense'
+                                            AND wallet_id = ${expense.walletId} AND amount_minor = ${expense.amountMinor}""".update.run()
+      else 0
+      Either.cond(linked == 1, (), ())
+    }.isSuccess
+
+  /** Records that these (expense, income) pairs are not one transfer; answers how many are new. */
+  def reject(owner: UserId, pairs: List[(TransactionId, TransactionId)], at: Instant): UIO[Int] =
+    if (pairs.isEmpty) ZIO.succeed(0)
+    else {
+      val (expenses, incomes) = pairs.unzip
+      Db.connect(xa)(
+        sql"""INSERT INTO budget.transfer_rejections (expense_id, income_id, owner_id, created_at)
+              SELECT p.expense_id, p.income_id, $owner, $at FROM unnest($expenses, $incomes) AS p(expense_id, income_id)
+              ON CONFLICT DO NOTHING""".update.run()
+      )
+    }
+
+  /** `owner`'s rejected (expense, income) pairs, newest first. */
+  def rejected(owner: UserId, limit: Int): UIO[List[(TransactionId, TransactionId, Instant)]] =
+    Db.connect(xa)(
+      sql"""SELECT expense_id, income_id, created_at FROM budget.transfer_rejections WHERE owner_id = $owner
+            ORDER BY created_at DESC, expense_id, income_id LIMIT $limit""".query[(TransactionId, TransactionId, Instant)].run().toList
+    )
+
+  /** Lets the pair be suggested again; false if it wasn't rejected. */
+  def unreject(owner: UserId, expense: TransactionId, income: TransactionId): UIO[Boolean] =
+    Db.connect(xa)(
+      sql"DELETE FROM budget.transfer_rejections WHERE expense_id = $expense AND income_id = $income AND owner_id = $owner".update.run() > 0
+    )
 
   /** What transactions dated up to `asOf` moved in or out of each of `wallets`: the SQL form of `Reports.effects`. */
   def moved(wallets: List[WalletId], asOf: LocalDate): UIO[Map[WalletId, Long]] =
@@ -134,10 +205,12 @@ final class Transactions(xa: TransactorZIO) {
           .query[LocalDate].run().toSet
       )
 
-  /** The import keys already recorded in `wallet`, for de-duplicating a CSV import. */
+  /** The import keys already recorded in `wallet`, also as the receiving side of a transfer, for de-duplicating a CSV import. */
   def importKeys(wallet: WalletId): UIO[Set[String]] =
     Db.connect(xa)(
-      sql"SELECT import_key FROM budget.transactions WHERE wallet_id = $wallet AND import_key IS NOT NULL".query[String].run().toSet
+      sql"""SELECT import_key FROM budget.transactions WHERE wallet_id = $wallet AND import_key IS NOT NULL
+            UNION SELECT to_import_key FROM budget.transactions WHERE to_wallet_id = $wallet AND to_import_key IS NOT NULL"""
+        .query[String].run().toSet
     )
 
   /** Deletes `t`, if it is in one of `wallets`, and keeps a copy in its owner's trash. */
@@ -193,10 +266,10 @@ object Transactions {
   private val Cols = SqlLiteral(
     """id, owner_id, wallet_id, kind, amount_minor, tx_date, title, note, category_id, category_source, payee_id, tags,
        to_wallet_id, to_amount_minor, refund_of, objective_id, schedule_id, due_date, excluded_budgets, import_key,
-       created_by, created_at, exclude_from_stats"""
+       created_by, created_at, exclude_from_stats, needs_review, to_import_key"""
   )
 
-  private val SplitCols = SqlLiteral("s.transaction_id, s.category_id, s.amount_minor, s.note")
+  private val SplitCols = SqlLiteral("s.transaction_id, s.category_id, s.amount_minor, s.note, s.tags, s.refund_of")
 
   /** Transactions `t` touching one of `wallets`. Splits are matched by joining on this too, not by listing ids. */
   private def touching(wallets: List[WalletId]): Frag =
@@ -207,11 +280,20 @@ object Transactions {
     rows.toList.map(r => r.toTransaction(byTx.get(r.id).fold(Nil)(_.toList)))
   }
 
+  private def withSplitsOf(rows: Vector[TransactionRow])(using DbCon): List[Transaction] = {
+    val ids = rows.map(_.id).toList
+    withSplits(
+      rows,
+      sql"SELECT $SplitCols FROM budget.transaction_splits s WHERE s.transaction_id = ANY($ids) ORDER BY s.transaction_id, s.position"
+        .query[(TransactionId, Split)].run()
+    )
+  }
+
   private def writeSplits(t: Transaction)(using DbCon): Unit = {
     val _ = sql"DELETE FROM budget.transaction_splits WHERE transaction_id = ${t.id}".update.run()
     t.splits.zipWithIndex.foreach { (sp, i) =>
       val position = i + 1
-      sql"""INSERT INTO budget.transaction_splits (transaction_id, position, category_id, amount_minor, note)
+      sql"""INSERT INTO budget.transaction_splits (transaction_id, position, category_id, amount_minor, note, tags, refund_of)
             VALUES (${t.id}, $position, $sp)""".update.run()
     }
   }

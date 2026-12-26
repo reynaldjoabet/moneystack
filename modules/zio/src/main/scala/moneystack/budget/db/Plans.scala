@@ -73,6 +73,13 @@ final class Plans(xa: TransactorZIO) {
         .returning[Schedule].run().headOption
     )
 
+  /** Moves occurrence `index`, if it is still the next one, to another day, or back to its own with `None`. */
+  def moveNext(owner: UserId, id: ScheduleId, index: Int, to: Option[LocalDate]): UIO[Option[Schedule]] =
+    Db.connect(xa)(
+      sql"""UPDATE budget.schedules SET moved_to = $to WHERE id = $id AND owner_id = $owner AND next_index = $index
+            RETURNING $ScheduleCols""".returning[Schedule].run().headOption
+    )
+
   def createObjective(o: Objective): UIO[Objective] =
     Db.connect(xa)(
       sql"INSERT INTO budget.objectives ($ObjectiveCols) VALUES ($o) RETURNING $ObjectiveCols".returning[Objective].run().head
@@ -120,7 +127,7 @@ object Plans {
 
   private val ScheduleCols = SqlLiteral(
     """id, owner_id, kind, title, wallet_id, tx_kind, amount_minor, category_id, payee_id, note, frequency, every,
-       start_date, end_date, max_occurrences, auto_pay, remind_days_before, next_index, active, created_at"""
+       start_date, end_date, max_occurrences, auto_pay, remind_days_before, next_index, active, created_at, last_day_of_month, moved_to"""
   )
 
   private val ObjectiveCols = SqlLiteral("id, owner_id, kind, name, target_minor, currency, due_date, counterparty, archived, created_at")
@@ -132,7 +139,7 @@ object Plans {
    * requests recording the same occurrence, only one moves it.
    */
   def advance(id: ScheduleId, expected: Int, next: Int)(using DbTx): Boolean =
-    sql"UPDATE budget.schedules SET next_index = $next WHERE id = $id AND next_index = $expected".update.run() > 0
+    sql"UPDATE budget.schedules SET next_index = $next, moved_to = NULL WHERE id = $id AND next_index = $expected".update.run() > 0
 
   val layer: URLayer[TransactorZIO, Plans] = ZLayer.derive[Plans]
 }

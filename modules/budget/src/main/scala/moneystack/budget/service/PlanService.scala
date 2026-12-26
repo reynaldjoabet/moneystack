@@ -34,6 +34,16 @@ trait PlanService[F[_]] {
   /** Spending in `period` that none of `owner`'s budgets counts, by category, in `currency`. */
   def unbudgeted(owner: UserId, period: Period, currency: CurrencyCode): F[Either[BudgetError, List[CategoryTotal]]]
 
+  /** The transactions behind [[unbudgeted]], newest first. */
+  def unbudgetedTransactions(
+      owner: UserId,
+      period: Period,
+      currency: CurrencyCode
+  ): F[Either[BudgetError, PlanService.PeriodTransactions]]
+
+  /** `owner`'s unarchived wallets day by day: what happened, what is planned, and the balance that leaves. */
+  def calendar(owner: UserId, p: Period, today: LocalDate, currency: CurrencyCode): F[Either[BudgetError, BudgetCalendar]]
+
   /** `start` must be the first day of one of the budget's periods. `None` clears the note. */
   def setPeriodNote(owner: UserId, id: BudgetId, start: LocalDate, note: Option[String]): F[Either[BudgetError, BudgetPeriodMark]]
 
@@ -42,6 +52,9 @@ trait PlanService[F[_]] {
 
   def createSchedule(owner: UserId, b: PlanService.NewSchedule): F[Either[BudgetError, Schedule]]
   def setScheduleActive(owner: UserId, id: ScheduleId, active: Boolean): F[Option[Schedule]]
+
+  /** Moves the next payment only, to a day between the ones around it; `None` puts it back on its own day. */
+  def moveNext(owner: UserId, id: ScheduleId, to: Option[LocalDate]): F[Either[BudgetError, Schedule]]
   def schedules(owner: UserId): F[List[PlanService.ScheduleView]]
 
   /** Unpaid occurrences up to `days` ahead, plus anything overdue. */
@@ -215,6 +228,26 @@ object PlanService {
           snap.entries(currency).map(Reports.unbudgeted(bs, _, period, snap.categories))
         }
 
+      def unbudgetedTransactions(owner: UserId, period: Period, currency: CurrencyCode): F[Either[BudgetError, PeriodTransactions]] =
+        (plans.budgets(owner), loader.within(owner, period)).tupled.map { (bs, snap) =>
+          snap.entries(currency).map { es =>
+            val ids = Reports.unbudgetedEntries(bs, es, period, snap.categories).map(_.txId).toSet
+            PeriodTransactions(period, snap.transactions.filter(t => ids(t.id)).sortBy(t => (t.date, t.createdAt)).reverse)
+          }
+        }
+
+      def calendar(owner: UserId, p: Period, today: LocalDate, currency: CurrencyCode): F[Either[BudgetError, BudgetCalendar]] =
+        (for {
+          _     <- check(p.days <= Calendars.MaxDays, BudgetError.Invalid(s"a calendar has at most ${Calendars.MaxDays} days"))
+          ws    <- lift(wallets.owned(owner).map(_.filterNot(_.archived)))
+          ss    <- lift(plans.schedules(owner))
+          snap  <- lift(loader.within(owner, p))
+          moves <- lift(loader.movedByDay(ws, p.to))
+          out   <- EitherT.fromEither[F](
+            snap.entries(currency, Some(ws.map(_.id))).flatMap(Calendars.build(ws, moves, ss, _, p, today, snap.fx, currency))
+          )
+        } yield out).value
+
       // ---- schedules ----
 
       def createSchedule(owner: UserId, b: NewSchedule): F[Either[BudgetError, Schedule]] =
@@ -234,6 +267,11 @@ object PlanService {
               cs.exists(x => x.id == c && (x.kind == CategoryKind.Income) == (b.txKind == TxKind.Income)),
               BudgetError.CategoryNotFound(c)
             )
+          )
+          _ <- EitherT.fromEither[F](b.categoryId.flatMap(c => cs.find(_.id == c)).traverse_(Drafts.usable(_)))
+          _ <- check(
+            !b.lastDayOfMonth.contains(true) || b.frequency == Frequency.Monthly || b.frequency == Frequency.Yearly,
+            BudgetError.Invalid("the last day of the month is for monthly and yearly schedules")
           )
           _   <- b.payeeId.traverse_(p => check(ps.exists(_.id == p), BudgetError.PayeeNotFound(p)))
           id  <- lift(uuid)
@@ -258,12 +296,27 @@ object PlanService {
             b.remindDaysBefore.getOrElse(3),
             0,
             active = true,
-            now
+            now,
+            b.lastDayOfMonth.getOrElse(false)
           )))
         } yield out).value
 
       def setScheduleActive(owner: UserId, id: ScheduleId, active: Boolean): F[Option[Schedule]] =
         plans.setScheduleActive(owner, id, active)
+
+      def moveNext(owner: UserId, id: ScheduleId, to: Option[LocalDate]): F[Either[BudgetError, Schedule]] =
+        (for {
+          s <- owned(owner, id)
+          _ <- EitherT.fromOption[F](Periods.nextDue(s), BudgetError.ScheduleFinished(id): BudgetError)
+          _ <- check(
+            to.forall(Periods.canMoveTo(s, _)),
+            BudgetError.Invalid("the date must be between the previous payment and the one after")
+          )
+          moved <- EitherT.fromOptionF(
+            plans.moveNext(owner, id, s.nextIndex, to),
+            BudgetError.Invalid("the schedule changed meanwhile; retry"): BudgetError
+          )
+        } yield moved).value
 
       def schedules(owner: UserId): F[List[ScheduleView]] =
         plans.schedules(owner).map(_.map(s => ScheduleView(s, Periods.nextDue(s), Periods.monthlyCost(s).toLong)))
@@ -291,54 +344,39 @@ object PlanService {
       private def owned(owner: UserId, id: ScheduleId): R[Schedule] =
         EitherT(plans.schedules(owner).map(_.find(_.id == id).toRight(BudgetError.ScheduleNotFound(id))))
 
-      /** Records occurrence `s.nextIndex` and moves the schedule on, atomically. */
-      private def record(s: Schedule, on: Option[LocalDate], amount: Option[Long]): F[Either[BudgetError, Transaction]] =
-        Periods.nextDue(s) match {
-          case None      => Async[F].pure(Left(BudgetError.ScheduleFinished(s.id)))
-          case Some(due) =>
-            for {
-              id  <- uuid
-              now <- Async[F].delay(Instant.now())
-              t = Transaction(
-                TransactionId.assume(id),
-                s.ownerId,
-                s.walletId,
-                s.txKind,
-                amount.getOrElse(s.amountMinor),
-                on.getOrElse(due),
-                s.title,
-                s.note,
-                s.categoryId,
-                if (s.categoryId.isDefined) CategorySource.Schedule else CategorySource.Unset,
-                s.payeeId,
-                Nil,
-                Nil,
-                None,
-                None,
-                None,
-                None,
-                Some(s.id),
-                Some(due),
-                Nil,
-                None,
-                s.ownerId,
-                now
-              )
-              res <- db.txE[BudgetError, Transaction] { session =>
+      /**
+       * Records occurrence `s.nextIndex` and moves the schedule on, atomically. `auto` marks a payment nobody
+       * confirmed, which waits for review.
+       */
+      private def record(
+          s: Schedule,
+          on: Option[LocalDate],
+          amount: Option[Long],
+          categories: List[Category],
+          auto: Boolean
+      ): F[Either[BudgetError, Transaction]] =
+        for {
+          id  <- uuid
+          now <- Async[F].delay(Instant.now())
+          res <- Drafts.payment(s, TransactionId.assume(id), on, amount, categories, auto, now) match {
+            case None           => Async[F].pure(Left(BudgetError.ScheduleFinished(s.id)))
+            case Some((day, t)) =>
+              db.txE[BudgetError, Transaction] { session =>
                 for {
-                  saved <- EitherT.fromOptionF(txRepo.insertIfNewIn(session, t), BudgetError.AlreadyRecorded(s.id, due): BudgetError)
+                  saved <- EitherT.fromOptionF(txRepo.insertIfNewIn(session, t), BudgetError.AlreadyRecorded(s.id, day): BudgetError)
                   moved <- EitherT.liftF(plans.advanceIn(session, s.id, s.nextIndex, s.nextIndex + 1))
-                  _     <- EitherT.cond[F](moved, (), BudgetError.AlreadyRecorded(s.id, due): BudgetError)
+                  _     <- EitherT.cond[F](moved, (), BudgetError.AlreadyRecorded(s.id, day): BudgetError)
                 } yield saved
               }
-            } yield res
-        }
+          }
+        } yield res
 
       def pay(owner: UserId, id: ScheduleId, on: Option[LocalDate], amountMinor: Option[Long]): F[Either[BudgetError, Transaction]] =
         (for {
-          s <- owned(owner, id)
-          _ <- check(amountMinor.forall(_ > 0), BudgetError.Invalid("the amount must be positive"))
-          t <- EitherT(record(s, on, amountMinor))
+          s  <- owned(owner, id)
+          _  <- check(amountMinor.forall(_ > 0), BudgetError.Invalid("the amount must be positive"))
+          cs <- lift(catalog.categories(owner))
+          t  <- EitherT(record(s, on, amountMinor, cs, auto = false))
         } yield t).value
 
       def skip(owner: UserId, id: ScheduleId): F[Either[BudgetError, Option[LocalDate]]] =
@@ -347,18 +385,18 @@ object PlanService {
           _     <- EitherT.fromOption[F](Periods.nextDue(s), BudgetError.ScheduleFinished(id): BudgetError)
           moved <- lift(db.tx(session => plans.advanceIn(session, s.id, s.nextIndex, s.nextIndex + 1)))
           _     <- check(moved, BudgetError.Invalid("the schedule changed meanwhile; retry"))
-        } yield Periods.nextDue(s.copy(nextIndex = s.nextIndex + 1))).value
+        } yield Periods.nextDue(s.advanced)).value
 
       def processDue(owner: UserId, asOf: LocalDate): F[Int] =
-        plans.schedules(owner).flatMap { ss =>
+        (plans.schedules(owner), catalog.categories(owner)).tupled.flatMap { (ss, cs) =>
           ss.filter(s => s.active && s.autoPay).traverse { s =>
             // Pay one occurrence at a time from the latest state until nothing is due.
             def loop(cur: Schedule, n: Int): F[Int] =
               Periods.nextDue(cur).filter(!_.isAfter(asOf)) match {
                 case None    => Async[F].pure(n)
                 case Some(_) =>
-                  record(cur, None, None).flatMap {
-                    case Right(_) => loop(cur.copy(nextIndex = cur.nextIndex + 1), n + 1)
+                  record(cur, None, None, cs, auto = true).flatMap {
+                    case Right(_) => loop(cur.advanced, n + 1)
                     case Left(_)  => Async[F].pure(n)
                   }
               }

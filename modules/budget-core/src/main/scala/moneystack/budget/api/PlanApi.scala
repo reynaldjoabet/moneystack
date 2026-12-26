@@ -52,7 +52,9 @@ object PlanApi {
       endDate: Option[LocalDate],
       maxOccurrences: Option[Int],
       autoPay: Option[Boolean],
-      remindDaysBefore: Option[Int]
+      remindDaysBefore: Option[Int],
+      /** Due on the last day of the month, for monthly and yearly schedules. */
+      lastDayOfMonth: Option[Boolean] = None
   )
 
   final case class ScheduleView(schedule: Schedule, nextDue: Option[LocalDate], monthlyCostMinor: Long)

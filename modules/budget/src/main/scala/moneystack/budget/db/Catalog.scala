@@ -18,6 +18,12 @@ trait Catalog[F[_]] {
   def categories(owner: UserId): F[List[Category]]
   def setCategoryArchived(owner: UserId, id: CategoryId, archived: Boolean): F[Option[Category]]
 
+  /**
+   * Sets the category's default tags; with `apply` it also adds them to `owner`'s transactions and splits in the
+   * category that lack one. Answers how many transactions changed; `None` if `owner` has no such category.
+   */
+  def setDefaultTags(owner: UserId, id: CategoryId, tags: List[TagId], apply: Boolean): F[Option[(Category, Int)]]
+
   def createPayee(p: Payee): F[Payee]
   def payees(owner: UserId): F[List[Payee]]
   def updatePayee(p: Payee): F[Option[Payee]]
@@ -36,7 +42,7 @@ object Catalog {
 
   import Codecs.{
     category as categoryC, categoryId as categoryIdC, fxQuote as fxC, payee as payeeC, payeeId as payeeIdC,
-    tag as tagC, tagId as tagIdC, userId as userIdC
+    tag as tagC, tagId as tagIdC, tagIds as tagIdsC, transactionId as txIdC, userId as userIdC
   }
   import skunk.codec.all.{bool, numeric}
 
@@ -50,6 +56,23 @@ object Catalog {
 
     def setCategoryArchived(owner: UserId, id: CategoryId, archived: Boolean): F[Option[Category]] =
       pool.use(_.prepare(Q.archiveCategory).flatMap(_.option((archived, id, owner))))
+
+    def setDefaultTags(owner: UserId, id: CategoryId, tags: List[TagId], apply: Boolean): F[Option[(Category, Int)]] =
+      pool.use(s =>
+        s.transaction.use { _ =>
+          s.prepare(Q.setDefaultTags).flatMap(_.option((tags, id, owner))).flatMap(_.traverse { c =>
+            if (!apply || tags.isEmpty) Concurrent[F].pure((c, 0))
+            else
+              for {
+                whole <- s.prepare(Q.tagTransactions).flatMap(_.execute((tags, id, owner, tags))).map {
+                  case skunk.data.Completion.Update(n) => n
+                  case _                               => 0
+                }
+                split <- s.prepare(Q.tagSplits).flatMap(_.stream((tags, owner, id, tags), 256).compile.toList)
+              } yield (c, whole + split.distinct.size)
+          })
+        }
+      )
 
     def createPayee(p: Payee): F[Payee] = pool.use(_.prepare(Q.insertPayee).flatMap(_.unique(p)))
 
@@ -72,7 +95,7 @@ object Catalog {
 
   private object Q {
 
-    private val catCols = sql"id, owner_id, name, kind, parent_id, colour, archived"
+    private val catCols = sql"id, owner_id, name, kind, parent_id, colour, archived, default_tags"
 
     val insertCategory: Query[Category, Category] =
       sql"INSERT INTO budget.categories ($catCols) VALUES ${categoryC.values} RETURNING $catCols".query(categoryC)
@@ -85,6 +108,21 @@ object Catalog {
 
     val archiveCategory: Query[(Boolean, CategoryId, UserId), Category] =
       sql"UPDATE budget.categories SET archived = $bool WHERE id = $categoryIdC AND owner_id = $userIdC RETURNING $catCols".query(categoryC)
+
+    val setDefaultTags: Query[(List[TagId], CategoryId, UserId), Category] =
+      sql"UPDATE budget.categories SET default_tags = $tagIdsC WHERE id = $categoryIdC AND owner_id = $userIdC RETURNING $catCols"
+        .query(categoryC)
+
+    val tagTransactions: Command[(List[TagId], CategoryId, UserId, List[TagId])] =
+      sql"""UPDATE budget.transactions SET tags = tags || ARRAY(SELECT x FROM unnest($tagIdsC) AS x WHERE x <> ALL (tags))
+            WHERE category_id = $categoryIdC AND owner_id = $userIdC AND NOT tags @> $tagIdsC""".command
+
+    val tagSplits: Query[(List[TagId], UserId, CategoryId, List[TagId]), TransactionId] =
+      sql"""UPDATE budget.transaction_splits s SET tags = s.tags || ARRAY(SELECT x FROM unnest($tagIdsC) AS x WHERE x <> ALL (s.tags))
+            FROM budget.transactions t
+            WHERE t.id = s.transaction_id AND t.owner_id = $userIdC AND s.category_id = $categoryIdC
+              AND NOT (s.tags || t.tags) @> $tagIdsC
+            RETURNING s.transaction_id""".query(txIdC)
 
     private val payeeCols = sql"id, owner_id, name, aliases, default_category_id"
 

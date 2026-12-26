@@ -2,12 +2,17 @@ package moneystack.budget.it
 
 import moneystack.domain.*
 import moneystack.budget.BudgetModule
+import moneystack.budget.api.MoneyApi.{Filter, TransferPair}
 import moneystack.budget.domain.*
 import moneystack.budget.service.*
 import moneystack.budget.service.MoneyService.{NewCategory, NewPayee, NewRule, NewTransaction, NewWallet}
-import moneystack.platform.FxQuote
+import moneystack.platform.{Auth, AuthFailure, FxQuote}
 
 import cats.effect.*
+import cats.syntax.all.*
+import org.http4s.{MediaType, Method, Request, Uri}
+import org.http4s.headers.`Content-Type`
+import org.http4s.implicits.*
 import skunk.Session
 import skunk.implicits.*
 
@@ -154,7 +159,7 @@ class BudgetIntegrationSuite extends moneystack.testkit.PostgresSuite[BudgetModu
       ))
       dry   <- ok(money.runRuleOnHistory(me, rule.id, apply = false))
       run   <- ok(money.runRuleOnHistory(me, rule.id, apply = true))
-      txs   <- money.transactions(me, MoneyService.Filter(None, None, Some("uber"), d(1, 1), d(12, 31), 50))
+      txs   <- ok(money.transactions(me, MoneyService.Filter(None, None, Some("uber"), d(1, 1), d(12, 31), 50)))
       rules <- money.rules(me)
     } yield {
       assertEquals((dry.matched, dry.changed, dry.applied), (2, 1, false)) // both match; only the uncategorised one changes
@@ -217,7 +222,7 @@ class BudgetIntegrationSuite extends moneystack.testkit.PostgresSuite[BudgetModu
       skipped  <- ok(plans.skip(me, gym.id))
       views    <- plans.schedules(me)
       cost     <- ok(plans.subscriptionCost(me, usd, d(4, 1)))
-      txs      <- money.transactions(me, MoneyService.Filter(None, None, None, d(1, 1), d(12, 31), 50))
+      txs      <- ok(money.transactions(me, MoneyService.Filter(None, None, None, d(1, 1), d(12, 31), 50)))
     } yield {
       assertEquals(
         upcoming.map(u => (u.title: String, u.due, u.overdue)),
@@ -341,7 +346,7 @@ class BudgetIntegrationSuite extends moneystack.testkit.PostgresSuite[BudgetModu
       _  <- failsWith(money.updateTransaction(them, tx.id, txn(w, TxKind.Expense, 1, d(6, 1), "x"))) {
         case BudgetError.WalletNotFound(_) | BudgetError.TransactionNotFound(_) =>
       }
-      vis <- money.transactions(them, MoneyService.Filter(None, None, None, d(1, 1), d(12, 31), 50))
+      vis <- ok(money.transactions(them, MoneyService.Filter(None, None, None, d(1, 1), d(12, 31), 50)))
       _   <- ok(money.deleteTransaction(me, tx.id))
     } yield assertEquals(vis, Nil)
   }
@@ -583,7 +588,7 @@ class BudgetIntegrationSuite extends moneystack.testkit.PostgresSuite[BudgetModu
       _        <- failsWith(money.restoreTransaction(me, split.id)) { case BudgetError.TransactionNotFound(_) => }
       emptied  <- money.emptyTrash(me)
       after    <- money.trash(me)
-      july     <- money.transactions(me, MoneyService.Filter(None, None, None, d(7, 1), d(7, 31), 50))
+      july     <- ok(money.transactions(me, MoneyService.Filter(None, None, None, d(7, 1), d(7, 31), 50)))
       csv = "date,description,amount\n2026-08-01,Coffee,-3.50\n2026-08-02,Tea,-2.00\n"
       imp     <- ok(money.importCsv(me, w.id, csv, dryRun = false))
       again   <- ok(money.importCsv(me, w.id, csv, dryRun = false))
@@ -591,7 +596,7 @@ class BudgetIntegrationSuite extends moneystack.testkit.PostgresSuite[BudgetModu
       _       <- failsWith(money.undoImport(them, imp.importId.get)) { case BudgetError.ImportNotFound(_) => }
       undone  <- ok(money.undoImport(me, imp.importId.get))
       gone    <- money.imports(me)
-      aug     <- money.transactions(me, MoneyService.Filter(None, None, None, d(8, 1), d(8, 31), 50))
+      aug     <- ok(money.transactions(me, MoneyService.Filter(None, None, None, d(8, 1), d(8, 31), 50)))
       reimp   <- ok(money.importCsv(me, w.id, csv, dryRun = false))
     } yield {
       assertEquals(trashed.map(_.transaction.id), List(buy.id, refund.id, split.id), "newest first")
@@ -686,11 +691,257 @@ class BudgetIntegrationSuite extends moneystack.testkit.PostgresSuite[BudgetModu
                     DATE '2026-03-01' + (g % 28), 'bulk', '#${owner.value.toString}'
              FROM generate_series(1, 70000) g""".command))
       all <- moneystack.budget.db.Transactions.make[IO](sessions).forWallets(List(w.id))
-      day <- money.transactions(owner, MoneyService.Filter(Some(w.id), None, None, d(3, 2), d(3, 2), 10))
+      day <- ok(money.transactions(owner, MoneyService.Filter(Some(w.id), None, None, d(3, 2), d(3, 2), 10)))
     } yield {
       assertEquals(all.size, 70000)
       assertEquals(day.size, 10)
       assert(day.forall(_.date == d(3, 2)))
+    }
+  }
+
+  private def all = Filter(None, None, None, d(1, 1), d(12, 31), 100)
+
+  private def csv(rows: String*) = ("date,description,amount" +: rows).mkString("", "\n", "\n")
+
+  test("imports wait for review, and two sides linked by many requests at once become one transfer") {
+    val (me, other) = (newUser, newUser)
+    val outCsv      = csv("2026-03-01,To savings,-50.00", "2026-03-02,Coffee,-3.50")
+    val inCsv       = csv("2026-03-02,From checking,50.00")
+    for {
+      a      <- wallet(me, "Checking", opening = 100_00)
+      b      <- wallet(me, "Savings", kind = WalletKind.Savings)
+      _      <- wallet(other, "Theirs")
+      _      <- ok(money.importCsv(me, a.id, outCsv, dryRun = false))
+      _      <- ok(money.importCsv(me, b.id, inCsv, dryRun = false))
+      review <- money.review(me, 10)
+      hidden <- money.review(other, 10)
+      found  <- money.transferSuggestions(me, Period(d(1, 1), d(12, 31)), 0, 10)
+      pair = TransferPair(found.head.expense.id, found.head.income.id)
+      theirs <- ok(money.linkTransfers(other, List(pair)))
+      links  <- List.fill(8)(money.linkTransfers(me, List(pair))).parTraverse(ok(_))
+      again  <- ok(money.importCsv(me, a.id, outCsv, dryRun = false))
+      again2 <- ok(money.importCsv(me, b.id, inCsv, dryRun = false))
+      txs    <- ok(money.transactions(me, all))
+      bal    <- ok(env.insights.balances(me, d(12, 31), usd))
+      coffee = txs.find(_.title == "Coffee").get
+      stolen <- money.markReviewed(other, List(coffee.id))
+      done   <- ok(money.markReviewed(me, List(coffee.id)))
+      twice  <- ok(money.markReviewed(me, List(coffee.id)))
+      left   <- money.review(me, 10)
+    } yield {
+      assertEquals((review.waiting, review.items.count(_.transfer.isDefined)), (3, 2))
+      assertEquals((hidden.waiting, hidden.items), (0, Nil))
+      assertEquals(found.size, 1)
+      assertEquals(theirs.linked, 0)
+      assertEquals(links.map(_.linked).sum, 1, "exactly one request made the transfer")
+      assertEquals((again.imported, again2.imported), (0, 0), "both statements are still recognised")
+      assertEquals(txs.map(_.kind).toSet, Set(TxKind.Transfer, TxKind.Expense))
+      assertEquals(bal.wallets.map(w => w.walletId -> w.balanceMinor).toMap, Map(a.id -> 46_50L, b.id -> 50_00L))
+      assert(stolen.forall(_ == 0), stolen.toString)
+      assertEquals((done, twice, left.waiting), (1, 0, 0))
+    }
+  }
+
+  test("a rejected pair isn't suggested until it is restored, and only its owner can say so") {
+    val (me, other) = (newUser, newUser)
+    val year        = Period(d(1, 1), d(12, 31))
+    for {
+      a   <- wallet(me, "Checking")
+      b   <- wallet(me, "Savings")
+      out <- ok(money.addTransaction(me, txn(a, TxKind.Expense, 900, d(3, 1), "Out")))
+      in  <- ok(money.addTransaction(me, txn(b, TxKind.Income, 900, d(3, 1), "In")))
+      pair = TransferPair(out.id, in.id)
+      foreign <- ok(money.rejectTransfers(other, List(pair)))
+      first   <- ok(money.rejectTransfers(me, List(pair)))
+      second  <- ok(money.rejectTransfers(me, List(pair)))
+      none    <- money.transferSuggestions(me, year, 0, 10)
+      listed  <- money.rejectedTransfers(me)
+      _       <- failsWith(money.restoreRejected(other, pair)) { case _ => }
+      _       <- ok(money.restoreRejected(me, pair))
+      one     <- money.transferSuggestions(me, year, 0, 10)
+    } yield {
+      assertEquals((foreign, first, second), (0, 1, 0))
+      assertEquals(none, Nil)
+      assertEquals(listed.map(r => (r.expense.id, r.income.id)), List((out.id, in.id)))
+      assertEquals(one.map(m => (m.expense.id, m.income.id)), List((out.id, in.id)))
+    }
+  }
+
+  test("bulk conversion to transfers counts first, says what it skipped, and the import can still be undone") {
+    val (me, other) = (newUser, newUser)
+    for {
+      a       <- wallet(me, "Checking", opening = 100_00)
+      b       <- wallet(me, "Savings")
+      theirs  <- wallet(other, "Theirs")
+      report  <- ok(money.importCsv(me, b.id, csv("2026-03-02,From checking,50.00"), dryRun = false))
+      income  <- ok(money.transactions(me, all)).map(_.head)
+      already <- ok(money.addTransaction(me, txn(a, TxKind.Transfer, 100, d(3, 3), "T", to = Some(b))))
+      ids = List(income.id, already.id)
+      _      <- failsWith(money.toTransfers(me, ids, theirs.id, dryRun = false)) { case BudgetError.WalletNotFound(_) => }
+      dry    <- ok(money.toTransfers(me, ids, a.id, dryRun = true))
+      same   <- ok(money.transactions(me, all)).map(_.find(_.id == income.id).map(_.kind))
+      done   <- ok(money.toTransfers(me, ids, a.id, dryRun = false))
+      after  <- ok(money.transactions(me, all)).map(_.find(_.id == income.id).get)
+      again  <- ok(money.importCsv(me, b.id, csv("2026-03-02,From checking,50.00"), dryRun = false))
+      undone <- ok(money.undoImport(me, report.importId.get))
+    } yield {
+      assertEquals((dry.converted, dry.skipped, dry.applied), (1, Map("already_transfer" -> 1), false))
+      assertEquals(same, Some(TxKind.Income))
+      assertEquals((done.converted, done.applied), (1, true))
+      assertEquals((after.kind, after.walletId, after.toWalletId), (TxKind.Transfer, a.id, Some(b.id)))
+      assertEquals(again.imported, 0)
+      assertEquals(undone, 1)
+    }
+  }
+
+  test("default tags, split tags and split refunds are stored; tags filter transactions") {
+    val (me, other) = (newUser, newUser)
+    for {
+      w      <- wallet(me, "Main")
+      food   <- category(me, "Groceries")
+      pay    <- category(me, "Salary")
+      work   <- money.createTag(me, t("work"))
+      trip   <- money.createTag(me, t("trip"))
+      theirs <- money.createTag(other, t("theirs"))
+      before <- ok(money.addTransaction(me, txn(w, TxKind.Expense, 1_000, d(2, 1), "Before", cat = Some(food.id))))
+      _      <- failsWith(money.setDefaultTags(me, food.id, List(theirs.id), apply = false)) { case BudgetError.TagNotFound(_) => }
+      _      <- failsWith(money.setDefaultTags(other, food.id, Nil, apply = true)) { case BudgetError.CategoryNotFound(_) => }
+      set    <- ok(money.setDefaultTags(me, food.id, List(work.id), apply = true))
+      again  <- ok(money.setDefaultTags(me, food.id, List(work.id), apply = true))
+      after  <- ok(money.addTransaction(me, txn(w, TxKind.Expense, 2_000, d(2, 2), "After", cat = Some(food.id))))
+      parts = List(Split(food.id, 300, None, List(trip.id), Some(before.id)), Split(pay.id, 200, None, Nil, None))
+      refund <- ok(money.addTransaction(me, txn(w, TxKind.Income, 500, d(2, 3), "Refund", splits = Some(parts))))
+      tagged <- ok(money.transactions(me, all.copy(tags = List(trip.id))))
+      rest   <- ok(money.transactions(me, all.copy(excludedTags = List(trip.id))))
+      cats   <- ok(env.insights.categories(me, Period(d(2, 1), d(2, 28)), CategoryKind.Expense, usd, None))
+      _      <- ok(money.deleteTransaction(me, refund.id))
+      back   <- ok(money.restoreTransaction(me, refund.id))
+    } yield {
+      assertEquals((set.updated, again.updated), (1, 0))
+      assertEquals(after.tags, List(work.id))
+      assertEquals(tagged.map(x => (x.id, x.splits)), List((refund.id, parts)))
+      assertEquals(rest.map(x => (x.id, x.tags)).toSet, Set((before.id, List(work.id)), (after.id, List(work.id))))
+      assertEquals(cats.find(_.name == "Groceries").map(_.amountMinor), Some(2_700L))
+      assertEquals(back.splits, parts)
+    }
+  }
+
+  test("an archived category takes no new transactions") {
+    val me = newUser
+    for {
+      w    <- wallet(me, "Main")
+      food <- category(me, "Groceries")
+      kept <- ok(money.addTransaction(me, txn(w, TxKind.Expense, 1_000, d(2, 1), "Before", cat = Some(food.id))))
+      _    <- money.setCategoryArchived(me, food.id, archived = true)
+      _    <- failsWith(money.addTransaction(me, txn(w, TxKind.Expense, 1_000, d(2, 1), "After", cat = Some(food.id)))) {
+        case BudgetError.Invalid(_) =>
+      }
+      edit <- ok(money.updateTransaction(me, kept.id, txn(w, TxKind.Expense, 1_100, d(2, 1), "Before", cat = Some(food.id))))
+    } yield assertEquals(edit.categoryId, Some(food.id))
+  }
+
+  test("a moved payment is paid once on its new day, the next one keeps its own, and the calendar shows it") {
+    val (me, other) = (newUser, newUser)
+    for {
+      w <- wallet(me, "Main", opening = 100_00)
+      s <- ok(plans.createSchedule(
+        me,
+        PlanService.NewSchedule(
+          ScheduleKind.Bill,
+          t("Rent"),
+          w.id,
+          TxKind.Expense,
+          60_00,
+          None,
+          None,
+          None,
+          Frequency.Monthly,
+          None,
+          d(1, 31),
+          None,
+          None,
+          Some(true),
+          None,
+          Some(true)
+        )
+      ))
+      _     <- failsWith(plans.moveNext(other, s.id, Some(d(1, 28)))) { case BudgetError.ScheduleNotFound(_) => }
+      _     <- failsWith(plans.moveNext(me, s.id, Some(d(2, 28)))) { case BudgetError.Invalid(_) => }
+      moved <- ok(plans.moveNext(me, s.id, Some(d(1, 28))))
+      cal   <- ok(plans.calendar(me, Period(d(1, 1), d(2, 28)), d(1, 5), usd))
+      runs  <- List.fill(4)(plans.processDue(me, d(1, 28))).parSequence
+      txs   <- ok(money.transactions(me, all))
+      left  <- plans.schedules(me)
+      wait  <- money.review(me, 10)
+    } yield {
+      assertEquals(moved.movedTo, Some(d(1, 28)))
+      assertEquals(cal.lowBalances.map(l => (l.date, l.balanceMinor)), List((d(2, 28), -20_00L)))
+      assertEquals(runs.sum, 1)
+      assertEquals(txs.map(x => (x.date, x.dueDate)), List((d(1, 28), Some(d(1, 31)))))
+      assertEquals(left.map(v => (v.nextDue, v.schedule.movedTo)), List((Some(d(2, 28)), None)))
+      assertEquals(wait.waiting, 1, "an automatic payment waits for review")
+    }
+  }
+
+  test("spending outside every budget lists its transactions") {
+    val me = newUser
+    for {
+      w    <- wallet(me, "Main")
+      x    <- ok(money.addTransaction(me, txn(w, TxKind.Expense, 1_000, d(2, 1), "Loose")))
+      seen <- ok(plans.unbudgetedTransactions(me, Period(d(2, 1), d(2, 28)), usd))
+    } yield assertEquals(seen.transactions.map(_.id), List(x.id))
+  }
+
+  /** Sends a request as `user` and answers the status and the body. */
+  private def call(user: Option[UserId], method: Method, uri: String, body: Option[String] = None): IO[(Int, String)] = {
+    val auth: Auth[IO] = _ => IO.pure(user.toRight(AuthFailure.Unauthenticated))
+    val req            = Request[IO](method, Uri.unsafeFromString(uri))
+    env.routes(auth).orNotFound.run(body.fold(req)(b => req.withEntity(b).withContentType(`Content-Type`(MediaType.application.json))))
+      .flatMap(r => r.as[String].map(r.status.code -> _))
+  }
+
+  test("routes: review, transfers, moved dates, calendar and filters over HTTP") {
+    val me                                                               = newUser
+    def status(method: Method, uri: String, body: Option[String] = None) = call(Some(me), method, uri, body).map(_._1)
+    for {
+      a      <- wallet(me, "Checking")
+      b      <- wallet(me, "Savings")
+      food   <- category(me, "Groceries")
+      out    <- ok(money.addTransaction(me, txn(a, TxKind.Expense, 900, d(3, 1), "Out")))
+      in     <- ok(money.addTransaction(me, txn(b, TxKind.Income, 900, d(3, 1), "In")))
+      nobody <- call(None, Method.GET, "/budget/review")
+      review <- call(Some(me), Method.GET, "/budget/review?limit=5")
+      found  <- call(Some(me), Method.GET, "/budget/transfers/suggestions?from=2026-01-01&to=2026-12-31")
+      done   <- status(Method.POST, "/budget/review/done", Some(s"""{"ids":["${out.id.value}"]}"""))
+      pair = s"""{"pairs":[{"expenseId":"${out.id.value}","incomeId":"${in.id.value}"}]}"""
+      reject <- status(Method.POST, "/budget/transfers/rejected", Some(pair))
+      listed <- call(Some(me), Method.GET, "/budget/transfers/rejected")
+      undo   <- status(Method.DELETE, s"/budget/transfers/rejected/${out.id.value}/${in.id.value}")
+      twice  <- status(Method.DELETE, s"/budget/transfers/rejected/${out.id.value}/${in.id.value}")
+      dry    <- call(
+        Some(me),
+        Method.POST,
+        "/budget/transactions/to-transfers",
+        Some(s"""{"ids":["${out.id.value}"],"walletId":"${b.id.value}","dryRun":true}""")
+      )
+      link   <- call(Some(me), Method.POST, "/budget/transfers/link", Some(pair))
+      tags   <- status(Method.PUT, s"/budget/categories/${food.id.value}/default-tags", Some("""{"tags":[]}"""))
+      cal    <- call(Some(me), Method.GET, "/budget/calendar?from=2026-03-01&to=2026-03-31&currency=USD")
+      within <- call(Some(me), Method.GET, "/budget/transactions?from=2026-01-01&to=2026-12-31&minAmountMinor=901")
+      bad    <- status(Method.GET, "/budget/transactions?minAmountMinor=many")
+      score  <- status(Method.GET, "/budget/transfers/suggestions?minScore=high")
+      moved  <- status(Method.PUT, s"/budget/schedules/${UUID.randomUUID()}/next-date", Some("""{"date":"2026-03-05"}"""))
+      loose  <- status(Method.GET, "/budget/insights/unbudgeted/transactions")
+    } yield {
+      assertEquals(nobody._1, 401)
+      assertEquals(review._1, 200)
+      assert(review._2.contains("\"waiting\":0"), review._2)
+      assert(found._2.contains(out.id.value.toString), found._2)
+      assertEquals((done / 100, reject / 100, undo / 100, twice), (2, 2, 2, 404))
+      assert(listed._2.contains(in.id.value.toString), listed._2)
+      assert(dry._2.contains("\"converted\":1") && dry._2.contains("\"applied\":false"), dry._2)
+      assert(link._2.contains("\"linked\":1"), link._2)
+      assertEquals((tags, cal._1, within, bad, score, moved, loose), (200, 200, (200, "[]"), 400, 400, 404, 200))
     }
   }
 }
