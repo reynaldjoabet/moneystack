@@ -2,11 +2,15 @@ package moneystack.portfolio.it
 
 import moneystack.domain.{Bps, CurrencyCode, Title, UserId}
 import moneystack.it.TestApp
+import moneystack.it.TestApp.*
+import moneystack.platform.JsonHelper
 import moneystack.portfolio.PortfolioModule
+import moneystack.portfolio.api.NetWorthApi
 import moneystack.portfolio.domain.*
 import moneystack.portfolio.service.PortfolioService.{NewAccount, NewActivity, NewAsset}
 
 import zio.*
+import zio.http.{Method, Status}
 import zio.test.*
 
 import java.time.LocalDate
@@ -174,6 +178,116 @@ object PortfolioIntegrationSpec extends ZIOSpecDefault {
         write == PortfolioError.AccountNotFound(mine.id),
         read == PortfolioError.AccountNotFound(mine.id),
         gone.isEmpty
+      )
+    },
+    test("recorded loan payments lower the balance by their principal; another user can't add or delete them") {
+      val (me, you)                         = (newUser, newUser)
+      def pay(date: LocalDate, amount: Int) = NetWorthApi.NewLoanPayment(date, BigDecimal(amount), None, None, None)
+      for {
+        nw   <- ZIO.serviceWith[PortfolioModule](_.netWorth)
+        loan <- nw.createLiability(
+          me,
+          NetWorthApi.NewLiability(
+            LiabilityKind.Personal,
+            Title("Loan"),
+            usd,
+            BigDecimal(12_000),
+            BigDecimal("0.12"),
+            12,
+            d(1, 1),
+            None,
+            None,
+            Some(Repayment.FixedPrincipal)
+          )
+        )
+        sched   <- nw.schedule(me, loan.id)
+        notMine <- nw.addPayment(you, loan.id, pay(d(2, 1), 1_000)).flip
+        tooMuch <- nw.addPayment(me, loan.id, pay(d(2, 1), 13_000)).either
+        paid    <- nw.addPayment(me, loan.id, pay(d(2, 1), 1_000))
+        worth   <- nw.netWorth(me, d(6, 1), usd)
+        kept    <- nw.deletePayment(you, loan.id, paid.id).flip
+        list    <- nw.payments(me, loan.id)
+        _       <- nw.deletePayment(me, loan.id, paid.id)
+        none    <- nw.payments(me, loan.id)
+      } yield assertTrue(
+        sched.rows.map(_.principal).distinct == List(BigDecimal(1_000)),
+        notMine == PortfolioError.LiabilityNotFound(loan.id),
+        tooMuch.isLeft,
+        (paid.principal, paid.interest) == (BigDecimal(880), BigDecimal(120)),
+        worth.liabilities.map(_.value) == List(BigDecimal(11_120)),
+        kept == PortfolioError.LoanPaymentNotFound(paid.id),
+        list.map(_.id) == List(paid.id),
+        none.isEmpty
+      )
+    },
+    test("a watchlist is its owner's, holds an asset once, and shows the latest price") {
+      val (me, you) = (newUser, newUser)
+      val unknown   = AssetId.assume(UUID.randomUUID())
+      for {
+        p       <- pf
+        a       <- asset(Symbol("WATCHD"), AssetKind.Equity, usd)
+        _       <- p.addQuotes(List(Quote(a.id, d(1, 2), BigDecimal(100)), Quote(a.id, d(1, 5), BigDecimal(110))))
+        missing <- p.watch(me, unknown).flip
+        _       <- ZIO.foreachParDiscard(1 to 4)(_ => p.watch(me, a.id))
+        seen    <- p.watchlist(me, d(1, 6))
+        theirs  <- p.watchlist(you, d(1, 6))
+        refused <- p.unwatch(you, a.id).either
+        _       <- p.unwatch(me, a.id)
+        gone    <- p.watchlist(me, d(1, 6))
+      } yield assertTrue(
+        missing == PortfolioError.AssetNotFound(unknown),
+        seen.map(w => (w.asset.id, w.price, w.changePct)) == List((a.id, Some(BigDecimal(110)), Some(BigDecimal(10)))),
+        theirs.isEmpty,
+        refused.isLeft,
+        gone.isEmpty
+      )
+    },
+    test("net worth can leave out kinds of assets") {
+      val me = newUser
+      for {
+        nw <- ZIO.serviceWith[PortfolioModule](_.netWorth)
+        _  <- nw.createAltAsset(
+          me,
+          NetWorthApi.NewAltAsset(AltAssetKind.RealEstate, Title("Flat"), usd, BigDecimal(1_000), d(1, 1), None, None, None, None, None)
+        )
+        all     <- nw.netWorth(me, d(2, 1), usd)
+        without <- nw.netWorth(me, d(2, 1), usd, Set(AltAssetKind.RealEstate))
+      } yield assertTrue(all.totalAssets == BigDecimal(1_000), without.totalAssets == BigDecimal(0))
+    },
+    test("routes: watchlist, loan payments and net worth without a kind of asset over HTTP") {
+      def json(text: String) = ZIO.fromEither(JsonHelper.parse(text))
+      for {
+        login <- json("""{"email":"loans@example.com","password":"correct horse battery","displayName":"Ada","locale":"en"}""")
+        loan  <- json(
+          """{"kind":"personal","name":"Loan","currency":"USD","principal":1200,"annualRate":0.12,"termMonths":12,"startDate":"2026-01-01","repayment":"fixed_principal"}"""
+        )
+        payment <- json("""{"date":"2026-02-01","amount":112}""")
+        tooMuch <- json("""{"date":"2026-02-01","amount":99999}""")
+        empty   <- json("{}")
+        token   <- sendJson(Method.POST, "/auth/signup", login).map(a => Some(a.str("token")))
+        a       <- asset(Symbol("WATCHR"), AssetKind.Equity, usd)
+        nobody  <- get("/portfolio/watchlist")
+        put     <- sendJson(Method.PUT, s"/portfolio/watchlist/${a.id.value}", empty, token)
+        seen    <- get("/portfolio/watchlist", token)
+        del     <- sendJson(Method.DELETE, s"/portfolio/watchlist/${a.id.value}", empty, token)
+        made    <- sendJson(Method.POST, "/portfolio/liabilities", loan, token)
+        payments = s"/portfolio/liabilities/${made.str("id")}/payments"
+        paid  <- sendJson(Method.POST, payments, payment, token)
+        many  <- sendJson(Method.POST, payments, tooMuch, token)
+        list  <- get(payments, token)
+        worth <- get("/portfolio/net-worth?exclude=vehicle&exclude=real_estate", token)
+        bad   <- get("/portfolio/net-worth?exclude=boat", token)
+      } yield assertTrue(
+        nobody.status == Status.Unauthorized,
+        put.status.isSuccess,
+        seen.json.asArray.exists(_.size == 1),
+        del.status.isSuccess,
+        made.status.isSuccess,
+        paid.status.isSuccess,
+        many.status.isClientError,
+        list.json.asArray.exists(_.size == 1),
+        worth.status == Status.Ok,
+        bad.status == Status.BadRequest
       )
     }
   ).provideLayer(TestApp.layer) @@ TestAspect.timeout(3.minutes)

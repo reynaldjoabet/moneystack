@@ -31,7 +31,18 @@ object NetWorthApi {
       termMonths: Int,
       startDate: LocalDate,
       extraMonthlyPayment: Option[BigDecimal],
-      securedBy: Option[AltAssetId]
+      securedBy: Option[AltAssetId],
+      /** `annuity` unless given. */
+      repayment: Option[Repayment] = None
+  )
+
+  /** A payment of `amount`; the parts left out are worked out (see `Amortization.split`). */
+  final case class NewLoanPayment(
+      date: LocalDate,
+      amount: BigDecimal,
+      principal: Option[BigDecimal],
+      interest: Option[BigDecimal],
+      fees: Option[BigDecimal]
   )
 
   final case class Schedule(

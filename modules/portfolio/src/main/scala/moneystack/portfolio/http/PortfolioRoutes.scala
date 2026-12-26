@@ -26,13 +26,14 @@ final class PortfolioRoutes[F[_]: Async](
 
   import PortfolioJson.given
 
-  private val AccountIdVar   = new UuidVar(InvestmentAccountId.assume)
-  private val AssetIdVar     = new UuidVar(AssetId.assume)
-  private val ActivityIdVar  = new UuidVar(ActivityId.assume)
-  private val LimitIdVar     = new UuidVar(LimitId.assume)
-  private val GoalIdVar      = new UuidVar(GoalId.assume)
-  private val AltAssetIdVar  = new UuidVar(AltAssetId.assume)
-  private val LiabilityIdVar = new UuidVar(LiabilityId.assume)
+  private val AccountIdVar     = new UuidVar(InvestmentAccountId.assume)
+  private val AssetIdVar       = new UuidVar(AssetId.assume)
+  private val ActivityIdVar    = new UuidVar(ActivityId.assume)
+  private val LimitIdVar       = new UuidVar(LimitId.assume)
+  private val GoalIdVar        = new UuidVar(GoalId.assume)
+  private val AltAssetIdVar    = new UuidVar(AltAssetId.assume)
+  private val LiabilityIdVar   = new UuidVar(LiabilityId.assume)
+  private val LoanPaymentIdVar = new UuidVar(LoanPaymentId.assume)
 
   private object TaxonomyVar {
     def unapply(s: String): Option[Taxonomy] = Taxonomy.option(s)
@@ -45,7 +46,11 @@ final class PortfolioRoutes[F[_]: Async](
   private given QueryParamDecoder[BigDecimal]    =
     QueryParamDecoder[String].emap(s => Either.catchNonFatal(BigDecimal(s)).leftMap(_ => ParseFailure(s"not a number: $s", s)))
 
-  private object AccountParam  extends OptionalMultiQueryParamDecoderMatcher[InvestmentAccountId]("account")
+  private object AccountParam extends OptionalMultiQueryParamDecoderMatcher[InvestmentAccountId]("account")
+  private given QueryParamDecoder[AltAssetKind] = enumParam(AltAssetKind.parse)
+
+  /** Kinds of other assets to leave out of the net worth: `?exclude=vehicle&exclude=real_estate`. */
+  private object WithoutParam  extends OptionalMultiQueryParamDecoderMatcher[AltAssetKind]("exclude")
   private object CurrencyParam extends OptionalValidatingQueryParamDecoderMatcher[CurrencyCode]("currency")
   private object TaxonomyParam extends OptionalQueryParamDecoderMatcher[String]("taxonomy")
   private object CashParam     extends OptionalQueryParamDecoderMatcher[BigDecimal]("cash")
@@ -57,7 +62,7 @@ final class PortfolioRoutes[F[_]: Async](
     val body = errorBody(err)
     err match {
       case AccountNotFound(_) | AssetNotFound(_) | ActivityNotFound(_) | GoalNotFound(_) | LimitNotFound(_) |
-          AltAssetNotFound(_) | LiabilityNotFound(_) => NotFound(body)
+          AltAssetNotFound(_) | LiabilityNotFound(_) | LoanPaymentNotFound(_) => NotFound(body)
       case DuplicateSymbol(_) | InsufficientQuantity(_, _, _, _) => Conflict(body)
       case ImportFailed(errors)                                  => BadRequest(Map("errors" -> errors).asJson)
       case _                                                     => BadRequest(body)
@@ -112,6 +117,15 @@ final class PortfolioRoutes[F[_]: Async](
           portfolio.classify(id, t, cs.map(c => c.category -> c.weightBps)).flatMap(respond(_)(Ok(_)))
         )
       )
+
+    case req @ GET -> Root / "portfolio" / "watchlist" =>
+      authed(req)(u => today.flatMap(portfolio.watchlist(u, _)).flatMap(Ok(_)))
+
+    case req @ PUT -> Root / "portfolio" / "watchlist" / AssetIdVar(id) =>
+      authed(req)(u => portfolio.watch(u, id).flatMap(respond(_)(_ => NoContent())))
+
+    case req @ DELETE -> Root / "portfolio" / "watchlist" / AssetIdVar(id) =>
+      authed(req)(u => portfolio.unwatch(u, id).flatMap(respond(_)(_ => NoContent())))
 
     case req @ PUT -> Root / "portfolio" / "quotes" =>
       authed(req)(_ => decoded[List[Quote]](req)(qs => portfolio.addQuotes(qs).flatMap(respond(_)(n => Ok(Map("saved" -> n).asJson)))))
@@ -275,13 +289,32 @@ final class PortfolioRoutes[F[_]: Async](
         )
       )
 
+    case req @ GET -> Root / "portfolio" / "liabilities" / LiabilityIdVar(id) / "payments" =>
+      authed(req)(u => netWorth.payments(u, id).flatMap(respond(_)(Ok(_))))
+
+    case req @ POST -> Root / "portfolio" / "liabilities" / LiabilityIdVar(id) / "payments" =>
+      authed(req)(u => decoded[NetWorthService.NewLoanPayment](req)(b => netWorth.addPayment(u, id, b).flatMap(respond(_)(Created(_)))))
+
+    case req @ DELETE -> Root / "portfolio" / "liabilities" / LiabilityIdVar(id) / "payments" / LoanPaymentIdVar(payment) =>
+      authed(req)(u => netWorth.deletePayment(u, id, payment).flatMap(respond(_)(_ => NoContent())))
+
     case req @ GET -> Root / "portfolio" / "liabilities" / LiabilityIdVar(id) / "schedule" =>
       authed(req)(u => netWorth.schedule(u, id).flatMap(respond(_)(Ok(_))))
 
-    case req @ GET -> Root / "portfolio" / "net-worth" :? AsOf(d) +& CurrencyParam(c) =>
-      authed(req)(u => asOf(d)(day => currency(c)(ccy => netWorth.netWorth(u, day, ccy).flatMap(respond(_)(Ok(_))))))
+    case req @ GET -> Root / "portfolio" / "net-worth" :? AsOf(d) +& CurrencyParam(c) +& WithoutParam(w) =>
+      authed(req)(u =>
+        w.fold(
+          e => bad(e.head.sanitized),
+          kinds => asOf(d)(day => currency(c)(ccy => netWorth.netWorth(u, day, ccy, kinds.toSet).flatMap(respond(_)(Ok(_)))))
+        )
+      )
 
-    case req @ GET -> Root / "portfolio" / "net-worth" / "history" :? From(from) +& To(to) +& CurrencyParam(c) =>
-      authed(req)(u => period(from, to)((f, t) => currency(c)(ccy => netWorth.history(u, f, t, ccy).flatMap(respond(_)(Ok(_))))))
+    case req @ GET -> Root / "portfolio" / "net-worth" / "history" :? From(from) +& To(to) +& CurrencyParam(c) +& WithoutParam(w) =>
+      authed(req)(u =>
+        w.fold(
+          e => bad(e.head.sanitized),
+          kinds => period(from, to)((f, t) => currency(c)(ccy => netWorth.history(u, f, t, ccy, kinds.toSet).flatMap(respond(_)(Ok(_)))))
+        )
+      )
   }
 }

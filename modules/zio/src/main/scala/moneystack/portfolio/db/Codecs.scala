@@ -31,6 +31,8 @@ object Codecs {
   given altAssetId: DbCodec[AltAssetId]                = CoreCodecs.uuidOf(AltAssetId.assume, _.value)
   given liabilityId: DbCodec[LiabilityId]              = CoreCodecs.uuidOf(LiabilityId.assume, _.value)
 
+  given loanPaymentId: DbCodec[LoanPaymentId] = CoreCodecs.uuidOf(LoanPaymentId.assume, _.value)
+
   given symbol: DbCodec[Symbol]     = CoreCodecs.checked(DbCodec[String], Symbol.either, identity)
   given taxonomy: DbCodec[Taxonomy] = CoreCodecs.checked(DbCodec[String], Taxonomy.either, _.value)
 
@@ -42,6 +44,8 @@ object Codecs {
   given vehicleClass: DbCodec[VehicleClass]   = CoreCodecs.enumOf(VehicleClass.parse, VehicleClass.render)
   given pace: DbCodec[DepreciationPace]       = CoreCodecs.enumOf(DepreciationPace.parse, DepreciationPace.render)
   given liabilityKind: DbCodec[LiabilityKind] = CoreCodecs.enumOf(LiabilityKind.parse, LiabilityKind.render)
+
+  given repayment: DbCodec[Repayment] = CoreCodecs.enumOf(Repayment.parse, Repayment.render)
 
   given account: DbCodec[InvestmentAccount]     = DbCodec.derived
   given snapshot: DbCodec[BalanceSnapshot]      = DbCodec.derived
@@ -56,6 +60,7 @@ object Codecs {
   given altValuation: DbCodec[AltValuation]     = DbCodec.derived
   given liability: DbCodec[Liability]           = DbCodec.derived
   given statement: DbCodec[LiabilityStatement]  = DbCodec.derived
+  given loanPayment: DbCodec[LoanPayment]       = DbCodec.derived
 
   /** A contribution limit as stored: its accounts are in `contribution_limit_accounts`. */
   final case class LimitRow(

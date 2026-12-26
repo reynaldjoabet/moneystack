@@ -88,7 +88,8 @@ final class NetWorthService(portfolio: PortfolioService, accounts: Accounts, mar
         b.extraMonthlyPayment.getOrElse(BigDecimal(0)),
         b.securedBy,
         active = true,
-        now
+        now,
+        b.repayment.getOrElse(Repayment.Annuity)
       ))
     } yield l
 
@@ -103,12 +104,41 @@ final class NetWorthService(portfolio: PortfolioService, accounts: Accounts, mar
       _  <- balanceSheet.upsertStatement(s)
     } yield s
 
+  private def liability(owner: UserId, id: LiabilityId): IO[PortfolioError, Liability] =
+    balanceSheet.liabilities(owner).flatMap(ls => found(ls.find(_.id == id), PortfolioError.LiabilityNotFound(id)))
+
+  /** A loan's recorded payments, oldest first. */
+  def payments(owner: UserId, id: LiabilityId): IO[PortfolioError, List[LoanPayment]] =
+    liability(owner, id) *> balanceSheet.payments(owner).map(_.filter(_.liabilityId == id))
+
+  /** Records a payment. From the first one on, the balance follows recorded payments instead of the schedule. */
+  def addPayment(owner: UserId, id: LiabilityId, b: NewLoanPayment): IO[PortfolioError, LoanPayment] =
+    for {
+      l  <- liability(owner, id)
+      _  <- check(!b.date.isBefore(l.startDate), PortfolioError.InvalidInput("the payment is before the loan starts"))
+      ss <- balanceSheet.statements(owner)
+      ps <- balanceSheet.payments(owner)
+      owed = Amortization.owedBefore(l, ss.filter(_.liabilityId == id), b.date, ps.filter(_.liabilityId == id))
+      parts <- found(
+        Amortization.split(l, owed, b.amount, b.principal, b.interest, b.fees),
+        PortfolioError.InvalidInput(
+          s"principal, interest and fees must not be negative, add up to the amount, and pay at most the $owed owed"
+        )
+      )
+      pid <- uuid
+      now <- Clock.instant
+      p   <- balanceSheet.addPayment(LoanPayment(LoanPaymentId.assume(pid), id, b.date, parts._1, parts._2, parts._3, now))
+    } yield p
+
+  def deletePayment(owner: UserId, id: LiabilityId, payment: LoanPaymentId): IO[PortfolioError, Unit] =
+    balanceSheet.deletePayment(owner, id, payment).flatMap(ok => check(ok, PortfolioError.LoanPaymentNotFound(payment)))
+
   def schedule(owner: UserId, id: LiabilityId): IO[PortfolioError, Schedule] =
-    balanceSheet.liabilities(owner).flatMap(ls => found(ls.find(_.id == id), PortfolioError.LiabilityNotFound(id))).map { l =>
+    liability(owner, id).map { l =>
       val rows = Amortization.forLiability(l)
       Schedule(
         l,
-        Amortization.monthlyPayment(l.principal, l.annualRate, l.termMonths),
+        Amortization.monthlyPayment(l),
         money(rows.map(_.interest).sum),
         rows.lastOption.map(_.date),
         rows
@@ -120,13 +150,15 @@ final class NetWorthService(portfolio: PortfolioService, accounts: Accounts, mar
       valuations: List[AltValuation],
       liabilities: List[Liability],
       statements: List[LiabilityStatement],
+      payments: List[LoanPayment],
       fx: FxTable
   )
 
-  private def parts(owner: UserId): UIO[Parts] =
+  /** Leaves out assets of the kinds in `without`. */
+  private def parts(owner: UserId, without: Set[AltAssetKind]): UIO[Parts] =
     (balanceSheet.assets(owner) <&> balanceSheet.valuations(owner) <&> balanceSheet.liabilities(owner) <&>
-      balanceSheet.statements(owner) <&> market.fxRates).map((a, v, l, s, r) =>
-      Parts(a.filter(_.active), v, l.filter(_.active), s, FxTable(r))
+      balanceSheet.statements(owner) <&> balanceSheet.payments(owner) <&> market.fxRates).map((a, v, l, s, ps, r) =>
+      Parts(a.filter(a => a.active && !without(a.kind)), v, l.filter(_.active), s, ps, FxTable(r))
     )
 
   private def otherLines(p: Parts, base: CurrencyCode, date: LocalDate): IO[PortfolioError, (List[Line], List[Line])] =
@@ -137,16 +169,22 @@ final class NetWorthService(portfolio: PortfolioService, accounts: Accounts, mar
         )
       )
       owed <- ZIO.foreach(p.liabilities)(l =>
-        from(p.fx.convert(Amortization.balanceOn(l, p.statements.filter(_.liabilityId == l.id), date), l.currency, base, date))
+        from(p.fx.convert(
+          Amortization.balanceOn(l, p.statements.filter(_.liabilityId == l.id), date, p.payments.filter(_.liabilityId == l.id)),
+          l.currency,
+          base,
+          date
+        ))
           .map(v => Line(l.id.value, l.name, l.kind.key, money(v)))
       )
     } yield (owned.filter(_.value != 0), owed.filter(_.value != 0))
 
-  def netWorth(owner: UserId, asOf: LocalDate, base: CurrencyCode): IO[PortfolioError, NetWorth] =
+  /** Without the other assets of the kinds in `without`; the loans that paid for them stay. */
+  def netWorth(owner: UserId, asOf: LocalDate, base: CurrencyCode, without: Set[AltAssetKind] = Set.empty): IO[PortfolioError, NetWorth] =
     for {
       values         <- portfolio.accountValues(owner, asOf, base)
       accts          <- accounts.list(owner)
-      p              <- parts(owner)
+      p              <- parts(owner, without)
       (owned, owing) <- otherLines(p, base, asOf)
     } yield {
       val acctLines = accts.filter(a => values.get(a.id).exists(_ != 0)).map(a => Line(a.id.value, a.name, a.kind.key, money(values(a.id))))
@@ -156,11 +194,17 @@ final class NetWorthService(portfolio: PortfolioService, accounts: Accounts, mar
     }
 
   /** Month-end points from `from` to `to`, plus `to` itself. */
-  def history(owner: UserId, from: LocalDate, to: LocalDate, base: CurrencyCode): IO[PortfolioError, List[Point]] =
+  def history(
+      owner: UserId,
+      from: LocalDate,
+      to: LocalDate,
+      base: CurrencyCode,
+      without: Set[AltAssetKind] = Set.empty
+  ): IO[PortfolioError, List[Point]] =
     for {
       _      <- check(!from.isAfter(to), PortfolioError.InvalidPeriod(from, to))
       series <- portfolio.history(owner, None, from, to, base)
-      p      <- parts(owner)
+      p      <- parts(owner, without)
       dates =
         (Iterator.iterate(YearMonth.from(from))(_.plusMonths(1)).takeWhile(!_.isAfter(YearMonth.from(to)))
           .map(_.atEndOfMonth).filter(d => !d.isAfter(to)).toList :+ to).distinct

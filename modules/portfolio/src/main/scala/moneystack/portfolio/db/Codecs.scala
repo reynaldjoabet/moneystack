@@ -41,6 +41,8 @@ object Codecs {
   val pace: Codec[DepreciationPace]       = CoreCodecs.enumOf(8, DepreciationPace.parse, DepreciationPace.render)
   val liabilityKind: Codec[LiabilityKind] = CoreCodecs.enumOf(16, LiabilityKind.parse, LiabilityKind.render)
 
+  val repayment: Codec[Repayment] = CoreCodecs.enumOf(16, Repayment.parse, Repayment.render)
+
   val account: Codec[InvestmentAccount] =
     (accountId *: userId *: title *: accountKind *: tracking *: currency *: title.opt *: bool *: instant).to[InvestmentAccount]
 
@@ -78,7 +80,11 @@ object Codecs {
 
   val liability: Codec[Liability] =
     (liabilityId *: userId *: liabilityKind *: title *: currency *: money *: fine *: int4 *: date *: money *:
-      altAssetId.opt *: bool *: instant).to[Liability]
+      altAssetId.opt *: bool *: instant *: repayment).to[Liability]
+
+  val loanPaymentId: Codec[LoanPaymentId] = uuid.imap(LoanPaymentId.assume)(_.value)
+
+  val loanPayment: Codec[LoanPayment] = (loanPaymentId *: liabilityId *: date *: money *: money *: money *: instant).to[LoanPayment]
 
   val statement: Codec[LiabilityStatement] = (liabilityId *: date *: money).to[LiabilityStatement]
 }

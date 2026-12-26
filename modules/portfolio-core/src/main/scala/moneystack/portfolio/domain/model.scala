@@ -225,10 +225,22 @@ enum LiabilityKind(val key: String) {
 }
 object LiabilityKind extends Keyed[LiabilityKind] { def key(a: LiabilityKind) = a.key }
 
+/** How a loan is paid back each month. */
+enum Repayment(val key: String) {
+
+  /** The same payment every month; its interest shrinks and its principal grows. */
+  case Annuity extends Repayment("annuity")
+
+  /** The same principal every month plus the interest due, so payments shrink (straight-line amortisation). */
+  case FixedPrincipal extends Repayment("fixed_principal")
+}
+object Repayment extends Keyed[Repayment] { def key(a: Repayment) = a.key }
+
 /**
  * An amortising loan: `principal` at `annualRate` over `termMonths` from
  * `startDate`, with optional extra monthly principal. Manual balance
- * statements, when present, override the schedule from their date on.
+ * statements, when present, override the schedule from their date on, and
+ * recorded payments replace it (see `Amortization.balanceOn`).
  */
 final case class Liability(
     id: LiabilityId,
@@ -243,10 +255,22 @@ final case class Liability(
     extraMonthlyPayment: BigDecimal,
     securedBy: Option[AltAssetId],
     active: Boolean,
-    createdAt: Instant
+    createdAt: Instant,
+    repayment: Repayment = Repayment.Annuity
 )
 
 final case class LiabilityStatement(liabilityId: LiabilityId, date: LocalDate, balance: BigDecimal)
+
+/** A payment as it was made. Only `principal` lowers the loan; interest and fees are its cost. */
+final case class LoanPayment(
+    id: LoanPaymentId,
+    liabilityId: LiabilityId,
+    date: LocalDate,
+    principal: BigDecimal,
+    interest: BigDecimal,
+    fees: BigDecimal,
+    createdAt: Instant
+)
 
 // ---------- Errors ----------
 
@@ -267,6 +291,7 @@ object PortfolioError {
   final case class LimitNotFound(id: LimitId)                                                                     extends PortfolioError
   final case class AltAssetNotFound(id: AltAssetId)                                                               extends PortfolioError
   final case class LiabilityNotFound(id: LiabilityId)                                                             extends PortfolioError
+  final case class LoanPaymentNotFound(id: LoanPaymentId)                                                         extends PortfolioError
   final case class InvalidInput(reason: String)                                                                   extends PortfolioError
   final case class ImportFailed(errors: List[String])                                                             extends PortfolioError
 }

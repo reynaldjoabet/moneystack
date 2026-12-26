@@ -23,6 +23,7 @@ object PortfolioJson {
   given Codec[VehicleClass]     = EnumCodec(VehicleClass.render, VehicleClass.parse)
   given Codec[DepreciationPace] = EnumCodec(DepreciationPace.render, DepreciationPace.parse)
   given Codec[LiabilityKind]    = EnumCodec(LiabilityKind.render, LiabilityKind.parse)
+  given Codec[Repayment]        = EnumCodec(Repayment.render, Repayment.parse)
   given Codec[RebalanceMode]    = EnumCodec(RebalanceMode.render, RebalanceMode.parse)
 
   // ---- entities ----
@@ -41,6 +42,7 @@ object PortfolioJson {
   given Codec[AltValuation]        = deriveCodec
   given Encoder[Liability]         = deriveEncoder
   given Codec[LiabilityStatement]  = deriveCodec
+  given Encoder[LoanPayment]       = deriveEncoder
 
   // ---- read models ----
   given Encoder[HoldingView]                    = deriveEncoder
@@ -90,15 +92,18 @@ object PortfolioJson {
   given Encoder[NetWorthApi.NetWorth] = deriveEncoder
   given Encoder[NetWorthApi.Point]    = deriveEncoder
 
+  given Encoder[PortfolioApi.WatchedAsset] = deriveEncoder
+
   // ---- request bodies ----
-  given Decoder[PortfolioApi.NewAccount]  = deriveDecoder
-  given Decoder[PortfolioApi.NewAsset]    = deriveDecoder
-  given Decoder[PortfolioApi.NewActivity] = deriveDecoder
-  given Decoder[PortfolioApi.NewLimit]    = deriveDecoder
-  given Decoder[PlanningApi.NewGoal]      = deriveDecoder
-  given Decoder[SaveUpInput]              = deriveDecoder
-  given Decoder[NetWorthApi.NewAltAsset]  = deriveDecoder
-  given Decoder[NetWorthApi.NewLiability] = deriveDecoder
+  given Decoder[PortfolioApi.NewAccount]    = deriveDecoder
+  given Decoder[PortfolioApi.NewAsset]      = deriveDecoder
+  given Decoder[PortfolioApi.NewActivity]   = deriveDecoder
+  given Decoder[PortfolioApi.NewLimit]      = deriveDecoder
+  given Decoder[PlanningApi.NewGoal]        = deriveDecoder
+  given Decoder[SaveUpInput]                = deriveDecoder
+  given Decoder[NetWorthApi.NewAltAsset]    = deriveDecoder
+  given Decoder[NetWorthApi.NewLiability]   = deriveDecoder
+  given Decoder[NetWorthApi.NewLoanPayment] = deriveDecoder
 
   final case class BalanceBody(date: LocalDate, balance: BigDecimal, invested: Option[BigDecimal])
   given Decoder[BalanceBody] = deriveDecoder

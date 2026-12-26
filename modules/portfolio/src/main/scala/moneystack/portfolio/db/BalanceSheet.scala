@@ -21,13 +21,19 @@ trait BalanceSheet[F[_]] {
   def setLiabilityActive(owner: UserId, id: LiabilityId, active: Boolean): F[Option[Liability]]
   def upsertStatement(s: LiabilityStatement): F[Unit]
   def statements(owner: UserId): F[List[LiabilityStatement]]
+
+  def addPayment(p: LoanPayment): F[LoanPayment]
+
+  /** The payments of all of `owner`'s loans, oldest first. */
+  def payments(owner: UserId): F[List[LoanPayment]]
+  def deletePayment(owner: UserId, liability: LiabilityId, id: LoanPaymentId): F[Boolean]
 }
 
 object BalanceSheet {
 
   import Codecs.{
     altAsset as altC, altAssetId as altIdC, altValuation as valuationC, liability as liabilityC,
-    liabilityId as liabilityIdC, statement as statementC, userId as userIdC
+    liabilityId as liabilityIdC, loanPayment as paymentC, loanPaymentId as paymentIdC, statement as statementC, userId as userIdC
   }
   import skunk.codec.all.bool
 
@@ -57,6 +63,17 @@ object BalanceSheet {
 
     def statements(owner: UserId): F[List[LiabilityStatement]] =
       pool.use(_.prepare(Q.statements).flatMap(_.stream(owner, 256).compile.toList))
+
+    def addPayment(p: LoanPayment): F[LoanPayment] = pool.use(_.prepare(Q.addPayment).flatMap(_.unique(p)))
+
+    def payments(owner: UserId): F[List[LoanPayment]] =
+      pool.use(_.prepare(Q.payments).flatMap(_.stream(owner, 256).compile.toList))
+
+    def deletePayment(owner: UserId, liability: LiabilityId, id: LoanPaymentId): F[Boolean] =
+      pool.use(_.prepare(Q.deletePayment).flatMap(_.execute((id, liability, owner)))).map {
+        case skunk.data.Completion.Delete(n) => n > 0
+        case _                               => false
+      }
   }
 
   private object Q {
@@ -84,7 +101,7 @@ object BalanceSheet {
 
     private val liabilityCols =
       sql"""id, owner_id, kind, name, currency, principal, annual_rate, term_months, start_date, extra_monthly_payment,
-            secured_by, active, created_at"""
+            secured_by, active, created_at, repayment"""
 
     val insertLiability: Query[Liability, Liability] =
       sql"INSERT INTO portfolio.liabilities ($liabilityCols) VALUES ${liabilityC.values} RETURNING $liabilityCols".query(liabilityC)
@@ -99,6 +116,20 @@ object BalanceSheet {
     val upsertStatement: Command[LiabilityStatement] =
       sql"""INSERT INTO portfolio.liability_statements (liability_id, statement_date, balance) VALUES ${statementC.values}
             ON CONFLICT (liability_id, statement_date) DO UPDATE SET balance = EXCLUDED.balance""".command
+
+    private val paymentCols = sql"id, liability_id, payment_date, principal, interest, fees, created_at"
+
+    val addPayment: Query[LoanPayment, LoanPayment] =
+      sql"INSERT INTO portfolio.loan_payments ($paymentCols) VALUES ${paymentC.values} RETURNING $paymentCols".query(paymentC)
+
+    val payments: Query[UserId, LoanPayment] =
+      sql"""SELECT p.id, p.liability_id, p.payment_date, p.principal, p.interest, p.fees, p.created_at FROM portfolio.loan_payments p
+            JOIN portfolio.liabilities l ON l.id = p.liability_id WHERE l.owner_id = $userIdC
+            ORDER BY p.payment_date, p.created_at""".query(paymentC)
+
+    val deletePayment: Command[(LoanPaymentId, LiabilityId, UserId)] =
+      sql"""DELETE FROM portfolio.loan_payments p USING portfolio.liabilities l
+            WHERE p.id = $paymentIdC AND p.liability_id = $liabilityIdC AND l.id = p.liability_id AND l.owner_id = $userIdC""".command
 
     val statements: Query[UserId, LiabilityStatement] =
       sql"""SELECT s.liability_id, s.statement_date, s.balance FROM portfolio.liability_statements s

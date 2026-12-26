@@ -28,10 +28,29 @@ trait NetWorthService[F[_]] {
   def addStatement(owner: UserId, s: LiabilityStatement): F[Either[PortfolioError, LiabilityStatement]]
   def schedule(owner: UserId, id: LiabilityId): F[Either[PortfolioError, NetWorthService.Schedule]]
 
-  def netWorth(owner: UserId, asOf: LocalDate, base: CurrencyCode): F[Either[PortfolioError, NetWorthService.NetWorth]]
+  /** A loan's recorded payments, oldest first. */
+  def payments(owner: UserId, id: LiabilityId): F[Either[PortfolioError, List[LoanPayment]]]
+
+  /** Records a payment. From the first one on, the balance follows recorded payments instead of the schedule. */
+  def addPayment(owner: UserId, id: LiabilityId, b: NetWorthService.NewLoanPayment): F[Either[PortfolioError, LoanPayment]]
+  def deletePayment(owner: UserId, id: LiabilityId, payment: LoanPaymentId): F[Either[PortfolioError, Unit]]
+
+  /** Without the other assets of the kinds in `without`; the loans that paid for them stay. */
+  def netWorth(
+      owner: UserId,
+      asOf: LocalDate,
+      base: CurrencyCode,
+      without: Set[AltAssetKind] = Set.empty
+  ): F[Either[PortfolioError, NetWorthService.NetWorth]]
 
   /** Month-end points from `from` to `to`, plus `to` itself. */
-  def history(owner: UserId, from: LocalDate, to: LocalDate, base: CurrencyCode): F[Either[PortfolioError, List[NetWorthService.Point]]]
+  def history(
+      owner: UserId,
+      from: LocalDate,
+      to: LocalDate,
+      base: CurrencyCode,
+      without: Set[AltAssetKind] = Set.empty
+  ): F[Either[PortfolioError, List[NetWorthService.Point]]]
 }
 
 object NetWorthService {
@@ -135,7 +154,8 @@ object NetWorthService {
                 b.extraMonthlyPayment.getOrElse(BigDecimal(0)),
                 b.securedBy,
                 active = true,
-                now
+                now,
+                b.repayment.getOrElse(Repayment.Annuity)
               ))
             } yield l
           }
@@ -151,35 +171,69 @@ object NetWorthService {
           else balanceSheet.upsertStatement(s).as(Right(s))
         }
 
+      private def liability(owner: UserId, id: LiabilityId): R[Liability] =
+        EitherT(balanceSheet.liabilities(owner).map(_.find(_.id == id).toRight(PortfolioError.LiabilityNotFound(id))))
+
+      def payments(owner: UserId, id: LiabilityId): F[Either[PortfolioError, List[LoanPayment]]] =
+        (liability(owner, id) *> lift(balanceSheet.payments(owner).map(_.filter(_.liabilityId == id)))).value
+
+      def addPayment(owner: UserId, id: LiabilityId, b: NewLoanPayment): F[Either[PortfolioError, LoanPayment]] =
+        (for {
+          l <- liability(owner, id)
+          _ <- EitherT.cond[F](
+            !b.date.isBefore(l.startDate),
+            (),
+            PortfolioError.InvalidInput("the payment is before the loan starts"): PortfolioError
+          )
+          ss <- lift(balanceSheet.statements(owner))
+          ps <- lift(balanceSheet.payments(owner))
+          owed = Amortization.owedBefore(l, ss.filter(_.liabilityId == id), b.date, ps.filter(_.liabilityId == id))
+          parts <- EitherT.fromOption[F](
+            Amortization.split(l, owed, b.amount, b.principal, b.interest, b.fees),
+            PortfolioError.InvalidInput(
+              s"principal, interest and fees must not be negative, add up to the amount, and pay at most the $owed owed"
+            ): PortfolioError
+          )
+          pid <- lift(Async[F].delay(LoanPaymentId.assume(UUID.randomUUID())))
+          now <- lift(Async[F].delay(Instant.now()))
+          p   <- lift(balanceSheet.addPayment(LoanPayment(pid, id, b.date, parts._1, parts._2, parts._3, now)))
+        } yield p).value
+
+      def deletePayment(owner: UserId, id: LiabilityId, payment: LoanPaymentId): F[Either[PortfolioError, Unit]] =
+        balanceSheet.deletePayment(owner, id, payment).map(Either.cond(_, (), PortfolioError.LoanPaymentNotFound(payment)))
+
       def schedule(owner: UserId, id: LiabilityId): F[Either[PortfolioError, Schedule]] =
-        balanceSheet.liabilities(owner).map(_.find(_.id == id).toRight(PortfolioError.LiabilityNotFound(id)).map { l =>
+        liability(owner, id).map { l =>
           val rows = Amortization.forLiability(l)
           Schedule(
             l,
-            Amortization.monthlyPayment(l.principal, l.annualRate, l.termMonths),
+            Amortization.monthlyPayment(l),
             money(rows.map(_.interest).sum),
             rows.lastOption.map(_.date),
             rows
           )
-        })
+        }.value
 
       private final case class Parts(
           alt: List[AltAsset],
           valuations: List[AltValuation],
           liabilities: List[Liability],
           statements: List[LiabilityStatement],
+          payments: List[LoanPayment],
           fx: FxTable
       )
 
-      private def parts(owner: UserId): R[Parts] =
+      /** Leaves out assets of the kinds in `without`. */
+      private def parts(owner: UserId, without: Set[AltAssetKind]): R[Parts] =
         lift((
           balanceSheet.assets(owner),
           balanceSheet.valuations(owner),
           balanceSheet.liabilities(owner),
           balanceSheet.statements(owner),
+          balanceSheet.payments(owner),
           market.fxRates()
         ).mapN {
-          (a, v, l, s, r) => Parts(a.filter(_.active), v, l.filter(_.active), s, FxTable(r))
+          (a, v, l, s, ps, r) => Parts(a.filter(a => a.active && !without(a.kind)), v, l.filter(_.active), s, ps, FxTable(r))
         })
 
       private def toBase(p: Parts, amount: BigDecimal, ccy: CurrencyCode, base: CurrencyCode, date: LocalDate): R[BigDecimal] =
@@ -192,16 +246,22 @@ object NetWorthService {
               .map(v => Line(a.id.value, a.name, a.kind.key, money(v)))
           )
           owed <- p.liabilities.traverse(l =>
-            toBase(p, Amortization.balanceOn(l, p.statements.filter(_.liabilityId == l.id), date), l.currency, base, date)
+            toBase(
+              p,
+              Amortization.balanceOn(l, p.statements.filter(_.liabilityId == l.id), date, p.payments.filter(_.liabilityId == l.id)),
+              l.currency,
+              base,
+              date
+            )
               .map(v => Line(l.id.value, l.name, l.kind.key, money(v)))
           )
         } yield (assets.filter(_.value != 0), owed.filter(_.value != 0))
 
-      def netWorth(owner: UserId, asOf: LocalDate, base: CurrencyCode): F[Either[PortfolioError, NetWorth]] =
+      def netWorth(owner: UserId, asOf: LocalDate, base: CurrencyCode, without: Set[AltAssetKind]): F[Either[PortfolioError, NetWorth]] =
         (for {
           values <- EitherT(portfolio.accountValues(owner, asOf, base))
           accts  <- lift(accounts.list(owner))
-          p      <- parts(owner)
+          p      <- parts(owner, without)
           other  <- otherLines(p, base, asOf)
         } yield {
           val acctLines = accts.filter(a => values.get(a.id).exists(_ != 0))
@@ -211,11 +271,17 @@ object NetWorthService {
           NetWorth(asOf, base, acctLines, other._1, other._2, money(assets), money(owed), money(assets - owed))
         }).value
 
-      def history(owner: UserId, from: LocalDate, to: LocalDate, base: CurrencyCode): F[Either[PortfolioError, List[Point]]] =
+      def history(
+          owner: UserId,
+          from: LocalDate,
+          to: LocalDate,
+          base: CurrencyCode,
+          without: Set[AltAssetKind]
+      ): F[Either[PortfolioError, List[Point]]] =
         (for {
           _      <- EitherT.cond[F](!from.isAfter(to), (), PortfolioError.InvalidPeriod(from, to): PortfolioError)
           series <- EitherT(portfolio.history(owner, None, from, to, base))
-          p      <- parts(owner)
+          p      <- parts(owner, without)
           dates =
             (Iterator.iterate(YearMonth.from(from))(_.plusMonths(1)).takeWhile(!_.isAfter(YearMonth.from(to)))
               .map(_.atEndOfMonth).filter(d => !d.isAfter(to)).toList :+ to).distinct

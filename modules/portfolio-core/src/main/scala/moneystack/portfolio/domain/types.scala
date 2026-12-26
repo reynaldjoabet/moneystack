@@ -31,6 +31,9 @@ object AltAssetId extends RefinedType[UUID, Pure] {}
 type LiabilityId = LiabilityId.T
 object LiabilityId extends RefinedType[UUID, Pure] {}
 
+type LoanPaymentId = LoanPaymentId.T
+object LoanPaymentId extends RefinedType[UUID, Pure] {}
+
 // ---------- Scalars ----------
 
 /** Ticker or provider symbol: `AAPL`, `VWCE.DE`, `BTC-USD`, `^GSPC`. */

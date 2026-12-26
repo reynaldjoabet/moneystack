@@ -1,12 +1,17 @@
 package moneystack.portfolio.it
 
 import moneystack.domain.*
+import moneystack.platform.{Auth, AuthFailure}
 import moneystack.portfolio.PortfolioModule
+import moneystack.portfolio.api.NetWorthApi
 import moneystack.portfolio.domain.*
 import moneystack.portfolio.service.*
 import moneystack.portfolio.service.PortfolioService.{NewAccount, NewActivity, NewAsset, NewLimit}
 
 import cats.effect.*
+import org.http4s.{MediaType, Method, Request, Uri}
+import org.http4s.headers.`Content-Type`
+import org.http4s.implicits.*
 import skunk.Session
 
 import java.time.LocalDate
@@ -305,6 +310,108 @@ class PortfolioIntegrationSuite extends moneystack.testkit.PostgresSuite[Portfol
     } yield {
       assertEquals(theirs, Nil)
       assertEquals(gone, None)
+    }
+  }
+
+  test("recorded loan payments lower the balance by their principal; another user can't add or delete them") {
+    val nw                                = env.netWorth
+    val owner                             = UserId.assume(UUID.randomUUID())
+    def pay(date: LocalDate, amount: Int) = NetWorthApi.NewLoanPayment(date, BigDecimal(amount), None, None, None)
+    for {
+      loan <- ok(nw.createLiability(
+        owner,
+        NetWorthService.NewLiability(
+          LiabilityKind.Personal,
+          Title("Loan"),
+          usd,
+          BigDecimal(12_000),
+          BigDecimal("0.12"),
+          12,
+          d(1, 1),
+          None,
+          None,
+          Some(Repayment.FixedPrincipal)
+        )
+      ))
+      sched <- ok(nw.schedule(owner, loan.id))
+      _     <- failsWith(nw.addPayment(you, loan.id, pay(d(2, 1), 1_000))) { case PortfolioError.LiabilityNotFound(_) => }
+      _     <- failsWith(nw.addPayment(owner, loan.id, pay(d(2, 1), 13_000))) { case PortfolioError.InvalidInput(_) => }
+      paid  <- ok(nw.addPayment(owner, loan.id, pay(d(2, 1), 1_000)))
+      worth <- ok(nw.netWorth(owner, d(6, 1), usd))
+      _     <- failsWith(nw.deletePayment(you, loan.id, paid.id)) { case PortfolioError.LoanPaymentNotFound(_) => }
+      list  <- ok(nw.payments(owner, loan.id))
+      _     <- ok(nw.deletePayment(owner, loan.id, paid.id))
+      none  <- ok(nw.payments(owner, loan.id))
+    } yield {
+      assertEquals(sched.rows.map(_.principal).distinct, List(BigDecimal("1000.00")))
+      assertEquals((paid.principal, paid.interest), (BigDecimal("880.00"), BigDecimal("120.00")))
+      assertEquals(worth.liabilities.map(_.value), List(BigDecimal("11120.00")))
+      assertEquals(list.map(_.id), List(paid.id))
+      assertEquals(none, Nil)
+    }
+  }
+
+  test("a watchlist is its owner's, holds an asset once, and shows the latest price") {
+    val (owner, other) = (UserId.assume(UUID.randomUUID()), UserId.assume(UUID.randomUUID()))
+    for {
+      a      <- ok(pf.createAsset(NewAsset(Symbol("WATCHD"), Title("Watched"), AssetKind.Equity, usd)))
+      _      <- ok(pf.addQuotes(List(Quote(a.id, d(1, 2), BigDecimal(100)), Quote(a.id, d(1, 5), BigDecimal(110)))))
+      _      <- failsWith(pf.watch(owner, AssetId.assume(UUID.randomUUID()))) { case PortfolioError.AssetNotFound(_) => }
+      _      <- ok(pf.watch(owner, a.id))
+      _      <- ok(pf.watch(owner, a.id))
+      seen   <- pf.watchlist(owner, d(1, 6))
+      theirs <- pf.watchlist(other, d(1, 6))
+      _      <- failsWith(pf.unwatch(other, a.id)) { case _ => }
+      _      <- ok(pf.unwatch(owner, a.id))
+      gone   <- pf.watchlist(owner, d(1, 6))
+    } yield {
+      assertEquals(seen.map(w => (w.asset.id, w.price, w.changePct)), List((a.id, Some(BigDecimal(110)), Some(BigDecimal(10)))))
+      assertEquals(theirs, Nil)
+      assertEquals(gone, Nil)
+    }
+  }
+
+  test("net worth can leave out kinds of assets") {
+    val owner = UserId.assume(UUID.randomUUID())
+    for {
+      _ <- ok(env.netWorth.createAltAsset(
+        owner,
+        NetWorthService.NewAltAsset(AltAssetKind.RealEstate, Title("Flat"), usd, BigDecimal(1_000), d(1, 1), None, None, None, None, None)
+      ))
+      all     <- ok(env.netWorth.netWorth(owner, d(2, 1), usd))
+      without <- ok(env.netWorth.netWorth(owner, d(2, 1), usd, Set(AltAssetKind.RealEstate)))
+    } yield assertEquals((all.totalAssets.toInt, without.totalAssets.toInt), (1_000, 0))
+  }
+
+  /** Sends a request as `user` and answers the status and the body. */
+  private def call(user: Option[UserId], method: Method, uri: String, body: Option[String] = None): IO[(Int, String)] = {
+    val auth: Auth[IO] = _ => IO.pure(user.toRight(AuthFailure.Unauthenticated))
+    val req            = Request[IO](method, Uri.unsafeFromString(uri))
+    env.routes(auth).orNotFound.run(body.fold(req)(b => req.withEntity(b).withContentType(`Content-Type`(MediaType.application.json))))
+      .flatMap(r => r.as[String].map(r.status.code -> _))
+  }
+
+  test("routes: watchlist, loan payments and net worth without a kind of asset over HTTP") {
+    val owner = UserId.assume(UUID.randomUUID())
+    val loan  =
+      """{"kind":"personal","name":"Loan","currency":"USD","principal":1200,"annualRate":0.12,"termMonths":12,"startDate":"2026-01-01","repayment":"fixed_principal"}"""
+    for {
+      a      <- asset("WATCHR", AssetKind.Equity, usd)
+      nobody <- call(None, Method.GET, "/portfolio/watchlist")
+      put    <- call(Some(owner), Method.PUT, s"/portfolio/watchlist/${a.id.value}")
+      seen   <- call(Some(owner), Method.GET, "/portfolio/watchlist")
+      del    <- call(Some(owner), Method.DELETE, s"/portfolio/watchlist/${a.id.value}")
+      made   <- call(Some(owner), Method.POST, "/portfolio/liabilities", Some(loan))
+      id     <- env.netWorth.liabilities(owner).map(_.head.id.value)
+      paid   <- call(Some(owner), Method.POST, s"/portfolio/liabilities/$id/payments", Some("""{"date":"2026-02-01","amount":112}"""))
+      many   <- call(Some(owner), Method.POST, s"/portfolio/liabilities/$id/payments", Some("""{"date":"2026-02-01","amount":99999}"""))
+      theirs <- call(Some(you), Method.GET, s"/portfolio/liabilities/$id/payments")
+      worth  <- call(Some(owner), Method.GET, "/portfolio/net-worth?exclude=vehicle&exclude=real_estate")
+      bad    <- call(Some(owner), Method.GET, "/portfolio/net-worth?exclude=boat")
+    } yield {
+      assertEquals((nobody._1, put._1 / 100, del._1 / 100, made._1 / 100, paid._1 / 100), (401, 2, 2, 2, 2))
+      assert(seen._2.contains("WATCHR"), seen._2)
+      assertEquals((many._1 / 100, theirs._1, worth._1, bad._1), (4, 404, 200, 400))
     }
   }
 }

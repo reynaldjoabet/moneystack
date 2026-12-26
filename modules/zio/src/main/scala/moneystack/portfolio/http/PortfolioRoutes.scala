@@ -38,6 +38,9 @@ final class PortfolioRoutes(
   private def currency(req: Request): IO[Response, CurrencyCode] =
     HttpSupport.withDefault(req, "currency", defaultCurrency)(s => CurrencyCode.either(s.toUpperCase))
 
+  /** Kinds of other assets to leave out of the net worth: `?exclude=vehicle&exclude=real_estate`. */
+  private def without(req: Request): IO[Response, Set[AltAssetKind]] = HttpSupport.all(req, "exclude")(AltAssetKind.parse).map(_.toSet)
+
   /** Repeated `account` parameters; none means every account. */
   private def accountFilter(req: Request): IO[Response, Option[List[InvestmentAccountId]]] =
     HttpSupport.all(req, "account")(HttpSupport.uuid("account id", InvestmentAccountId.assume)).map(ids => Option.when(ids.nonEmpty)(ids))
@@ -106,6 +109,14 @@ final class PortfolioRoutes(
           )
         )
       ),
+    Method.GET / "portfolio" / "watchlist" ->
+      handler((req: Request) => authed(auth, req)(u => HttpSupport.today.flatMap(portfolio.watchlist(u, _)).map(JsonHelper.ok(_)))),
+    Method.PUT / "portfolio" / "watchlist" / uuid("asset") -> handler((id: UUID, req: Request) =>
+      noContent(req)(u => portfolio.watch(u, AssetId.assume(id)))
+    ),
+    Method.DELETE / "portfolio" / "watchlist" / uuid("asset") -> handler((id: UUID, req: Request) =>
+      noContent(req)(u => portfolio.unwatch(u, AssetId.assume(id)))
+    ),
     Method.PUT / "portfolio" / "quotes" -> handler((req: Request) =>
       withBody[List[Quote], Map[String, Int]](req)((_, qs) => portfolio.addQuotes(qs).map(n => Map("saved" -> n)))
     ),
@@ -261,13 +272,25 @@ final class PortfolioRoutes(
         netWorth.addStatement(u, LiabilityStatement(LiabilityId.assume(id), b.date, b.balance))
       )
     ),
+    Method.GET / "portfolio" / "liabilities" / uuid("id") / "payments" -> handler((id: UUID, req: Request) =>
+      run(req)(u => netWorth.payments(u, LiabilityId.assume(id)))
+    ),
+    Method.POST / "portfolio" / "liabilities" / uuid("id") / "payments" -> handler((id: UUID, req: Request) =>
+      withBody[NetWorthService.NewLoanPayment, LoanPayment](req, Status.Created)((u, b) =>
+        netWorth.addPayment(u, LiabilityId.assume(id), b)
+      )
+    ),
+    Method.DELETE / "portfolio" / "liabilities" / uuid("id") / "payments" / uuid("payment") ->
+      handler((id: UUID, payment: UUID, req: Request) =>
+        noContent(req)(u => netWorth.deletePayment(u, LiabilityId.assume(id), LoanPaymentId.assume(payment)))
+      ),
     Method.GET / "portfolio" / "liabilities" / uuid("id") / "schedule" -> handler((id: UUID, req: Request) =>
       run(req)(u => netWorth.schedule(u, LiabilityId.assume(id)))
     ),
     Method.GET / "portfolio" / "net-worth" -> handler((req: Request) =>
       authed(auth, req)(u =>
-        (HttpSupport.asOf(req) <*> currency(req)).flatMap((day, ccy) =>
-          netWorth.netWorth(u, day, ccy).mapBoth(PortfolioRoutes.failed, JsonHelper.ok(_))
+        (HttpSupport.asOf(req) <*> currency(req) <*> without(req)).flatMap((day, ccy, kinds) =>
+          netWorth.netWorth(u, day, ccy, kinds).mapBoth(PortfolioRoutes.failed, JsonHelper.ok(_))
         )
       )
     ),
@@ -276,7 +299,8 @@ final class PortfolioRoutes(
         for {
           (f, t) <- HttpSupport.period(req)
           ccy    <- currency(req)
-          out    <- netWorth.history(u, f, t, ccy).mapBoth(PortfolioRoutes.failed, JsonHelper.ok(_))
+          kinds  <- without(req)
+          out    <- netWorth.history(u, f, t, ccy, kinds).mapBoth(PortfolioRoutes.failed, JsonHelper.ok(_))
         } yield out
       )
     )
@@ -297,7 +321,7 @@ object PortfolioRoutes {
     val body = Map("error" -> err.toString)
     err match {
       case AccountNotFound(_) | AssetNotFound(_) | ActivityNotFound(_) | GoalNotFound(_) | LimitNotFound(_) | AltAssetNotFound(_) |
-          LiabilityNotFound(_) => JsonHelper.respond(Status.NotFound, body)
+          LiabilityNotFound(_) | LoanPaymentNotFound(_) => JsonHelper.respond(Status.NotFound, body)
       case DuplicateSymbol(_) | InsufficientQuantity(_, _, _, _) => JsonHelper.respond(Status.Conflict, body)
       case ImportFailed(errors)                                  => JsonHelper.respond(Status.BadRequest, Map("errors" -> errors))
       case InvalidActivity(_) | CurrencyMismatch(_, _) | MissingFxRate(_, _) | WrongTracking(_, _) | InvalidPeriod(_, _) |

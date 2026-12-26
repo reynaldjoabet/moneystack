@@ -1,5 +1,6 @@
 package moneystack.portfolio.db
 
+import moneystack.domain.UserId
 import moneystack.portfolio.domain.*
 import moneystack.portfolio.db.Codecs.given
 import moneystack.platform.Db
@@ -8,7 +9,7 @@ import com.augustnagro.magnum.*
 import com.augustnagro.magnum.magzio.TransactorZIO
 import zio.*
 
-import java.time.LocalDate
+import java.time.{Instant, LocalDate}
 
 /** The shared instrument catalogue with classifications, quotes and FX rates. */
 final class Market(xa: TransactorZIO) {
@@ -71,6 +72,40 @@ final class Market(xa: TransactorZIO) {
               ) q
               WHERE a.id = ANY($assets)""".query[Quote].run().toList
       )
+
+  /** Each asset's latest `n` quotes on or before `date`. */
+  def recentQuotes(assets: List[AssetId], date: LocalDate, n: Int): UIO[List[Quote]] =
+    if (assets.isEmpty) ZIO.succeed(Nil)
+    else
+      Db.connect(xa)(
+        sql"""SELECT q.asset_id, q.quote_date, q.close FROM portfolio.assets a
+              CROSS JOIN LATERAL (
+                SELECT asset_id, quote_date, close FROM portfolio.quotes
+                WHERE asset_id = a.id AND quote_date <= $date ORDER BY quote_date DESC LIMIT $n
+              ) q
+              WHERE a.id = ANY($assets)""".query[Quote].run().toList
+      )
+
+  /** The assets `owner` follows, by symbol, and since when. */
+  def watchlist(owner: UserId): UIO[List[(Asset, Instant)]] =
+    Db.connect(xa)(
+      sql"""SELECT a.id, a.symbol, a.name, a.kind, a.currency, a.created_at, w.added_at FROM portfolio.watchlist w
+            JOIN portfolio.assets a ON a.id = w.asset_id WHERE w.owner_id = $owner ORDER BY a.symbol""".query[(Asset, Instant)].run().toList
+    )
+
+  /** False if there is no such asset; watching one twice changes nothing. */
+  def watch(owner: UserId, asset: AssetId, at: Instant): UIO[Boolean] =
+    Db.transact(xa) {
+      val exists = sql"SELECT id FROM portfolio.assets WHERE id = $asset FOR KEY SHARE".query[AssetId].run().nonEmpty
+      if (exists) {
+        val _ = sql"""INSERT INTO portfolio.watchlist (owner_id, asset_id, added_at) VALUES ($owner, $asset, $at)
+                      ON CONFLICT DO NOTHING""".update.run()
+      }
+      exists
+    }
+
+  def unwatch(owner: UserId, asset: AssetId): UIO[Boolean] =
+    Db.connect(xa)(sql"DELETE FROM portfolio.watchlist WHERE owner_id = $owner AND asset_id = $asset".update.run() > 0)
 
   def upsertFx(rs: List[FxRate]): UIO[Unit] =
     Db.transact(xa) {

@@ -262,11 +262,12 @@ final case class AmortizationRow(
     balance: BigDecimal
 )
 
-/** Fixed-payment (annuity) amortisation with monthly payments one month apart from the anchor. */
+/** Amortisation with monthly payments one month apart from the anchor. */
 object Amortization {
 
   private def money(x: BigDecimal) = x.setScale(2, RoundingMode.HALF_EVEN)
 
+  /** The constant payment of an annuity. */
   def monthlyPayment(principal: BigDecimal, annualRate: BigDecimal, months: Int): BigDecimal =
     if (months <= 0) principal
     else if (annualRate == 0) money(principal / months)
@@ -274,6 +275,18 @@ object Amortization {
       val r = (annualRate / 12).toDouble
       money(principal * BigDecimal(r / (1 - math.pow(1 + r, -months.toDouble))))
     }
+
+  /** What `l` costs each month without extra payments; with fixed principal, the first month, as later ones cost less. */
+  def monthlyPayment(l: Liability): BigDecimal = l.repayment match {
+    case Repayment.Annuity        => monthlyPayment(l.principal, l.annualRate, l.termMonths)
+    case Repayment.FixedPrincipal => fixedPrincipal(l) + interestFor(l, l.principal)
+  }
+
+  /** Rounded up, so that the last payment is a little smaller rather than one payment more. */
+  private def fixedPrincipal(l: Liability): BigDecimal = (l.principal / l.termMonths).setScale(2, RoundingMode.CEILING)
+
+  /** A month's interest on `balance`. */
+  private def interestFor(l: Liability, balance: BigDecimal): BigDecimal = money(balance * l.annualRate / 12)
 
   /** Remaining payments from a balance known on `anchor`, with the original contractual payment. */
   def schedule(
@@ -283,6 +296,11 @@ object Amortization {
       extra: BigDecimal,
       anchor: LocalDate,
       maxPayments: Int
+  ): List[AmortizationRow] = rows(balance, annualRate, anchor, maxPayments)(interest => payment + extra - interest)
+
+  /** `principalFor` says how much principal a month pays, given its interest. */
+  private def rows(balance: BigDecimal, annualRate: BigDecimal, anchor: LocalDate, maxPayments: Int)(
+      principalFor: BigDecimal => BigDecimal
   ): List[AmortizationRow] = {
     val r = annualRate / 12
     @scala.annotation.tailrec
@@ -290,7 +308,7 @@ object Amortization {
       if (bal <= 0 || n > maxPayments) acc.toList
       else {
         val interest  = money(bal * r)
-        val principal = (payment + extra - interest).min(bal).max(0)
+        val principal = principalFor(interest).min(bal).max(0)
         val next      = money(bal - principal)
         val row       = AmortizationRow(n, anchor.plusMonths(n.toLong), money(interest + principal), interest, money(principal), next)
         if (principal == 0) (acc :+ row).toList else loop(n + 1, next, acc :+ row)
@@ -298,26 +316,65 @@ object Amortization {
     loop(1, money(balance), Vector.empty)
   }
 
-  def forLiability(l: Liability): List[AmortizationRow] =
-    schedule(
-      l.principal,
-      l.annualRate,
-      monthlyPayment(l.principal, l.annualRate, l.termMonths),
-      l.extraMonthlyPayment,
-      l.startDate,
-      l.termMonths + 600
-    )
+  private def from(l: Liability, balance: BigDecimal, anchor: LocalDate): List[AmortizationRow] = {
+    val max = l.termMonths + 600
+    l.repayment match {
+      case Repayment.Annuity        => schedule(balance, l.annualRate, monthlyPayment(l), l.extraMonthlyPayment, anchor, max)
+      case Repayment.FixedPrincipal => rows(balance, l.annualRate, anchor, max)(_ => fixedPrincipal(l) + l.extraMonthlyPayment)
+    }
+  }
 
-  /** Balance on `date`: from the latest statement on or before it, else from origination. */
-  def balanceOn(l: Liability, statements: List[LiabilityStatement], date: LocalDate): BigDecimal =
+  def forLiability(l: Liability): List[AmortizationRow] = from(l, l.principal, l.startDate)
+
+  /**
+   * Balance on `date`, from the latest statement on or before it, else from origination. If payments were recorded
+   * since then (and before the next statement), the balance goes down by their principal and nothing else; otherwise
+   * the loan is taken to be paid as scheduled. So a loan that has run for years needs a statement before its first
+   * recorded payment.
+   */
+  def balanceOn(l: Liability, statements: List[LiabilityStatement], date: LocalDate, payments: List[LoanPayment] = Nil): BigDecimal =
     if (date.isBefore(l.startDate)) BigDecimal(0)
     else {
-      val payment       = monthlyPayment(l.principal, l.annualRate, l.termMonths)
-      val (anchor, bal) = statements.filter(!_.date.isAfter(date)).maxByOption(_.date)
-        .fold((l.startDate, l.principal))(s => (s.date, s.balance))
-      schedule(bal, l.annualRate, payment, l.extraMonthlyPayment, anchor, l.termMonths + 600)
-        .takeWhile(!_.date.isAfter(date)).lastOption.fold(money(bal))(_.balance)
+      val (known, later) = statements.partition(!_.date.isAfter(date))
+      val latest         = known.maxByOption(_.date)
+      val next           = later.map(_.date).minOption
+      val (anchor, bal)  = latest.fold((l.startDate, l.principal))(s => (s.date, s.balance))
+      // A statement is the balance as its day ends, so it includes that day's payments.
+      val since = payments.filter(p => (latest.isEmpty || p.date.isAfter(anchor)) && next.forall(p.date.isBefore))
+      if (since.nonEmpty) money((bal - since.filter(!_.date.isAfter(date)).map(_.principal).sum).max(0))
+      else from(l, bal, anchor).takeWhile(!_.date.isAfter(date)).lastOption.fold(money(bal))(_.balance)
     }
+
+  /**
+   * What a payment on `date` is made against: the latest statement (or the principal) less the principal of the
+   * payments recorded since. Not [[balanceOn]], which before the first recorded payment takes off the projected
+   * ones, that day's included.
+   */
+  def owedBefore(l: Liability, statements: List[LiabilityStatement], date: LocalDate, payments: List[LoanPayment]): BigDecimal = {
+    val latest = statements.filter(!_.date.isAfter(date)).maxByOption(_.date)
+    val since  = payments.filter(p => !p.date.isAfter(date) && latest.forall(s => p.date.isAfter(s.date)))
+    money((latest.fold(l.principal)(_.balance) - since.map(_.principal).sum).max(0))
+  }
+
+  /**
+   * Divides a payment of `amount` over principal, interest and fees. What isn't given is worked out: no fees, a
+   * month's interest on `balance`, and the rest is principal. `None` if the parts don't add up to the amount, one is
+   * negative, or more principal is paid than is owed.
+   */
+  def split(
+      l: Liability,
+      balance: BigDecimal,
+      amount: BigDecimal,
+      principal: Option[BigDecimal],
+      interest: Option[BigDecimal],
+      fees: Option[BigDecimal]
+  ): Option[(BigDecimal, BigDecimal, BigDecimal)] = {
+    val fee  = fees.getOrElse(BigDecimal(0))
+    val left = amount - fee
+    val int  = interest.orElse(principal.map(left - _)).getOrElse(interestFor(l, balance).min(left))
+    val main = principal.getOrElse(left - int)
+    Option.when(amount > 0 && List(main, int, fee).forall(_ >= 0) && main + int + fee == amount && main <= balance)((main, int, fee))
+  }
 }
 
 // ---------- Vehicles ----------

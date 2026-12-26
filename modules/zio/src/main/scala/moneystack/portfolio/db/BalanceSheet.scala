@@ -44,7 +44,7 @@ final class BalanceSheet(xa: TransactorZIO) {
 
   private val LiabilityCols = SqlLiteral(
     """id, owner_id, kind, name, currency, principal, annual_rate, term_months, start_date, extra_monthly_payment,
-       secured_by, active, created_at"""
+       secured_by, active, created_at, repayment"""
   )
 
   def createLiability(l: Liability): UIO[Liability] =
@@ -74,6 +74,27 @@ final class BalanceSheet(xa: TransactorZIO) {
       sql"""SELECT s.liability_id, s.statement_date, s.balance FROM portfolio.liability_statements s
             JOIN portfolio.liabilities l ON l.id = s.liability_id WHERE l.owner_id = $owner ORDER BY s.statement_date"""
         .query[LiabilityStatement].run().toList
+    )
+
+  private val PaymentCols = SqlLiteral("id, liability_id, payment_date, principal, interest, fees, created_at")
+
+  def addPayment(p: LoanPayment): UIO[LoanPayment] =
+    Db.connect(xa)(
+      sql"INSERT INTO portfolio.loan_payments ($PaymentCols) VALUES ($p) RETURNING $PaymentCols".returning[LoanPayment].run().head
+    )
+
+  /** The payments of all of `owner`'s loans, oldest first. */
+  def payments(owner: UserId): UIO[List[LoanPayment]] =
+    Db.connect(xa)(
+      sql"""SELECT p.id, p.liability_id, p.payment_date, p.principal, p.interest, p.fees, p.created_at FROM portfolio.loan_payments p
+            JOIN portfolio.liabilities l ON l.id = p.liability_id WHERE l.owner_id = $owner ORDER BY p.payment_date, p.created_at"""
+        .query[LoanPayment].run().toList
+    )
+
+  def deletePayment(owner: UserId, liability: LiabilityId, id: LoanPaymentId): UIO[Boolean] =
+    Db.connect(xa)(
+      sql"""DELETE FROM portfolio.loan_payments p USING portfolio.liabilities l
+            WHERE p.id = $id AND p.liability_id = $liability AND l.id = p.liability_id AND l.owner_id = $owner""".update.run() > 0
     )
 }
 

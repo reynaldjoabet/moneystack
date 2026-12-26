@@ -60,6 +60,21 @@ final class PortfolioService(accountsRepo: Accounts, market: Market, activityRep
 
   def assets: UIO[List[Asset]] = market.assets
 
+  // ---- watchlist ----
+
+  /** The assets `owner` follows, with their latest price up to `today`. */
+  def watchlist(owner: UserId, today: LocalDate): UIO[List[WatchedAsset]] =
+    for {
+      ws <- market.watchlist(owner)
+      qs <- market.recentQuotes(ws.map(_._1.id), today, 2)
+    } yield ws.map((a, since) => watched(a, since, qs))
+
+  def watch(owner: UserId, id: AssetId): IO[PortfolioError, Unit] =
+    Clock.instant.flatMap(market.watch(owner, id, _)).flatMap(ok => check(ok, PortfolioError.AssetNotFound(id)))
+
+  def unwatch(owner: UserId, id: AssetId): IO[PortfolioError, Unit] =
+    market.unwatch(owner, id).flatMap(ok => check(ok, PortfolioError.AssetNotFound(id)))
+
   def createAsset(b: NewAsset): IO[PortfolioError, Asset] =
     for {
       id      <- uuid

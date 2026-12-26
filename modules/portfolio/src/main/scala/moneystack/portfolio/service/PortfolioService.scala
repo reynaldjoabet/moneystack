@@ -25,6 +25,12 @@ trait PortfolioService[F[_]] {
   def recordBalance(owner: UserId, s: BalanceSnapshot): F[Either[PortfolioError, BalanceSnapshot]]
 
   def assets: F[List[Asset]]
+
+  /** The assets `owner` follows, with their latest price up to `today`. */
+  def watchlist(owner: UserId, today: LocalDate): F[List[PortfolioService.WatchedAsset]]
+  def watch(owner: UserId, id: AssetId): F[Either[PortfolioError, Unit]]
+  def unwatch(owner: UserId, id: AssetId): F[Either[PortfolioError, Unit]]
+
   def createAsset(b: PortfolioService.NewAsset): F[Either[PortfolioError, Asset]]
   def classify(asset: AssetId, taxonomy: Taxonomy, categories: List[(Title, Bps)]): F[Either[PortfolioError, List[Classification]]]
   def addQuotes(qs: List[Quote]): F[Either[PortfolioError, Int]]
@@ -143,6 +149,18 @@ object PortfolioService {
       // ---- market data ----
 
       def assets: F[List[Asset]] = market.assets()
+
+      def watchlist(owner: UserId, today: LocalDate): F[List[WatchedAsset]] =
+        for {
+          ws <- market.watchlist(owner)
+          qs <- market.recentQuotes(ws.map(_._1.id), today, 2)
+        } yield ws.map((a, since) => watched(a, since, qs))
+
+      def watch(owner: UserId, id: AssetId): F[Either[PortfolioError, Unit]] =
+        Async[F].delay(Instant.now()).flatMap(market.watch(owner, id, _)).map(Either.cond(_, (), PortfolioError.AssetNotFound(id)))
+
+      def unwatch(owner: UserId, id: AssetId): F[Either[PortfolioError, Unit]] =
+        market.unwatch(owner, id).map(Either.cond(_, (), PortfolioError.AssetNotFound(id)))
 
       def createAsset(b: NewAsset): F[Either[PortfolioError, Asset]] =
         market.assetBySymbol(b.symbol).flatMap {
