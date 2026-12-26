@@ -32,21 +32,7 @@ trait CatalogService[F[_]] {
 
 object CatalogService {
 
-  final case class NewContact(kind: ContactKind, name: Title, email: Option[Email], currency: Option[CurrencyCode])
-
-  final case class NewTaxRate(code: TaxCode, name: Title, rateBps: Bps)
-
-  /** Accounts default to Sales / COGS or G&A / Inventory from the system chart. */
-  final case class NewItem(
-      sku: Sku,
-      name: Title,
-      kind: ItemKind,
-      sellPriceMinor: Option[PriceMinor],
-      costPriceMinor: Option[PriceMinor],
-      incomeAccountId: Option[AccountId],
-      expenseAccountId: Option[AccountId],
-      inventoryAccountId: Option[AccountId]
-  )
+  export moneystack.accounting.api.CatalogApi.*
 
   def make[F[_]: Async](posting: Posting[F], contactRepo: Contacts[F], taxRateRepo: TaxRates[F], itemRepo: Items[F]): CatalogService[F] =
     new CatalogService[F] {

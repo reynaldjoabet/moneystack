@@ -1,6 +1,7 @@
 package moneystack.service
 
 import moneystack.domain.*
+import moneystack.api.SubscriptionApi
 import moneystack.db.{Subscriptions, Users}
 import moneystack.external.{Accounting, Crm, PaymentGateway}
 
@@ -8,7 +9,6 @@ import cats.effect.*
 import cats.syntax.all.*
 
 import java.time.Instant
-import java.time.temporal.ChronoUnit
 import java.util.UUID
 
 /**
@@ -26,12 +26,8 @@ trait SubscriptionService[F[_]] {
 
 object SubscriptionService {
 
-  sealed trait Error
-  object Error {
-    case object UserNotFound                     extends Error
-    case object PlanNotFound                     extends Error
-    final case class GatewayFailure(msg: String) extends Error
-  }
+  type Error = moneystack.api.SubscriptionApi.SubscriptionError
+  val Error = moneystack.api.SubscriptionApi.SubscriptionError
 
   def make[F[_]: Async](
       users: Users[F],
@@ -50,8 +46,8 @@ object SubscriptionService {
             case Some(plan) =>
               for {
                 now <- Async[F].delay(Instant.now())
-                end  = nextPeriodEnd(now, plan.interval)
-                idem = s"${userId.value}:${planId.value}:${now.toEpochMilli / (1000 * 60 * 60)}"
+                end  = SubscriptionApi.nextPeriodEnd(now, plan.interval)
+                idem = SubscriptionApi.idempotencyKey(userId, planId, now)
                 attempt <- gateway.startRecurring(u.email, plan.priceMinor, plan.currency, plan.interval, idem).attempt
                 result  <- attempt match {
                   case Left(err)    => Async[F].pure(Left(Error.GatewayFailure(err.getMessage)))
@@ -92,10 +88,5 @@ object SubscriptionService {
 
     def cancel(subId: SubscriptionId): F[Unit] =
       subscriptions.updateStatus(subId, SubscriptionStatus.Cancelled)
-  }
-
-  private def nextPeriodEnd(start: Instant, interval: BillingInterval): Instant = interval match {
-    case BillingInterval.Monthly => start.plus(30, ChronoUnit.DAYS)
-    case BillingInterval.Annual  => start.plus(365, ChronoUnit.DAYS)
   }
 }

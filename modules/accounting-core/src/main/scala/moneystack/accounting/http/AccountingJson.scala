@@ -2,7 +2,8 @@ package moneystack.accounting.http
 
 import moneystack.domain.*
 import moneystack.accounting.domain.*
-import moneystack.accounting.service.*
+import moneystack.accounting.api.*
+import moneystack.accounting.service.{FinancialReports, TradeReports}
 import moneystack.platform.EnumCodec
 
 import io.circe.*
@@ -64,14 +65,14 @@ object AccountingJson {
   given Encoder[Item]    = deriveEncoder
 
   // ---- documents, settlements, inventory ----
-  given Encoder[DocumentLine]                 = deriveEncoder
-  given Encoder[Document]                     = deriveEncoder
-  given Encoder[DocumentDetails]              = deriveEncoder
-  given Encoder[TradeService.DocumentSummary] = deriveEncoder
-  given Encoder[Allocation]                   = deriveEncoder
-  given Encoder[Settlement]                   = deriveEncoder
-  given Encoder[SettlementDetails]            = deriveEncoder
-  given Encoder[InventoryAdjustment]          = deriveEncoder
+  given Encoder[DocumentLine]             = deriveEncoder
+  given Encoder[Document]                 = deriveEncoder
+  given Encoder[DocumentDetails]          = deriveEncoder
+  given Encoder[TradeApi.DocumentSummary] = deriveEncoder
+  given Encoder[Allocation]               = deriveEncoder
+  given Encoder[Settlement]               = deriveEncoder
+  given Encoder[SettlementDetails]        = deriveEncoder
+  given Encoder[InventoryAdjustment]      = deriveEncoder
 
   given Encoder[TradeReports.AgingBuckets]       = deriveEncoder
   given Encoder[TradeReports.AgingDocument]      = deriveEncoder
@@ -83,10 +84,10 @@ object AccountingJson {
   given Encoder[TradeReports.InventoryValuation] = deriveEncoder
 
   // ---- banking ----
-  given Codec[RuleCondition]                 = deriveCodec
-  given Encoder[BankRule]                    = deriveEncoder
-  given Encoder[BankTransaction]             = deriveEncoder
-  given Encoder[BankingService.ImportResult] = Encoder.instance { r =>
+  given Codec[RuleCondition]             = deriveCodec
+  given Encoder[BankRule]                = deriveEncoder
+  given Encoder[BankTransaction]         = deriveEncoder
+  given Encoder[BankingApi.ImportResult] = Encoder.instance { r =>
     Json.obj(
       "imported"    -> Json.fromInt(r.imported),
       "duplicates"  -> Json.fromInt(r.duplicates),
@@ -131,18 +132,18 @@ object AccountingJson {
   final case class SetLockBody(lockThrough: LocalDate, unlockFrom: Option[LocalDate], unlockTo: Option[LocalDate], reason: Body)
   given Decoder[SetLockBody] = deriveDecoder
 
-  given Decoder[CatalogService.NewContact] = deriveDecoder
-  given Decoder[CatalogService.NewTaxRate] = deriveDecoder
-  given Decoder[CatalogService.NewItem]    = deriveDecoder
+  given Decoder[CatalogApi.NewContact] = deriveDecoder
+  given Decoder[CatalogApi.NewTaxRate] = deriveDecoder
+  given Decoder[CatalogApi.NewItem]    = deriveDecoder
 
-  given Decoder[TradeService.NewLine]       = deriveDecoder
-  given Decoder[TradeService.NewDocument]   = deriveDecoder
-  given Decoder[TradeService.NewAllocation] = deriveDecoder
-  given Decoder[TradeService.NewSettlement] = deriveDecoder
-  given Decoder[TradeService.NewAdjustment] = deriveDecoder
+  given Decoder[TradeApi.NewLine]       = deriveDecoder
+  given Decoder[TradeApi.NewDocument]   = deriveDecoder
+  given Decoder[TradeApi.NewAllocation] = deriveDecoder
+  given Decoder[TradeApi.NewSettlement] = deriveDecoder
+  given Decoder[TradeApi.NewAdjustment] = deriveDecoder
 
-  given Decoder[BankingService.NewRule]        = deriveDecoder
-  given Decoder[BankingService.NewTransaction] = deriveDecoder
+  given Decoder[BankingApi.NewRule]        = deriveDecoder
+  given Decoder[BankingApi.NewTransaction] = deriveDecoder
 
   final case class CategorizeBody(accountId: AccountId, contactId: Option[ContactId])
   given Decoder[CategorizeBody] = deriveDecoder
@@ -152,9 +153,9 @@ object AccountingJson {
   given Codec[DocumentEventKind]    = EnumCodec(DocumentEventKind.render, DocumentEventKind.parse)
   given Codec[ReconciliationStatus] = EnumCodec(ReconciliationStatus.render, ReconciliationStatus.parse)
 
-  given Encoder[TradeService.NewDocument] = {
-    import WorkflowService.Payload.given
-    summon[Codec[TradeService.NewDocument]]
+  given Encoder[TradeApi.NewDocument] = {
+    import WorkflowApi.Payload.given
+    summon[Codec[TradeApi.NewDocument]]
   }
   given Encoder[Draft] = Encoder.instance(d =>
     Json.obj(
@@ -166,9 +167,9 @@ object AccountingJson {
       "updatedAt" -> d.updatedAt.asJson
     )
   )
-  given Encoder[WorkflowService.DraftView] = deriveEncoder
-  given Encoder[DocumentEvent]             = deriveEncoder
-  given Encoder[Recurring]                 = Encoder.instance(r =>
+  given Encoder[WorkflowApi.DraftView] = deriveEncoder
+  given Encoder[DocumentEvent]         = deriveEncoder
+  given Encoder[Recurring]             = Encoder.instance(r =>
     Json.obj(
       "id"             -> r.id.asJson,
       "kind"           -> r.kind.asJson,
@@ -183,8 +184,8 @@ object AccountingJson {
       "createdAt"      -> r.createdAt.asJson
     )
   )
-  given Encoder[WorkflowService.RecurringView] = deriveEncoder
-  given Encoder[WorkflowService.RunReport]     = Encoder.instance(r =>
+  given Encoder[WorkflowApi.RecurringView] = deriveEncoder
+  given Encoder[WorkflowApi.RunReport]     = Encoder.instance(r =>
     Json.obj(
       "issued" -> r.issued.asJson,
       "failed" -> r.failed.map { case (id, e) => Json.obj("recurringId" -> id.asJson, "error" -> e.asJson) }.asJson
@@ -194,10 +195,10 @@ object AccountingJson {
   given Encoder[ReconLine]          = deriveEncoder
   given Encoder[ReconciliationView] = deriveEncoder
 
-  given Decoder[WorkflowService.NewRecurring]  = deriveDecoder
-  given Decoder[CashService.NewMovement]       = deriveDecoder
-  given Decoder[CashService.NewTransfer]       = deriveDecoder
-  given Decoder[CashService.NewReconciliation] = deriveDecoder
+  given Decoder[WorkflowApi.NewRecurring]  = deriveDecoder
+  given Decoder[CashApi.NewMovement]       = deriveDecoder
+  given Decoder[CashApi.NewTransfer]       = deriveDecoder
+  given Decoder[CashApi.NewReconciliation] = deriveDecoder
 
   final case class NoteBody(note: Option[Body])
   given Decoder[NoteBody] = deriveDecoder

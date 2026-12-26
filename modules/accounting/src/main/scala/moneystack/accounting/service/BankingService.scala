@@ -41,21 +41,7 @@ trait BankingService[F[_]] {
 
 object BankingService {
 
-  final case class NewRule(
-      name: Title,
-      priority: Option[Int],
-      applyTo: RuleApplyTo,
-      conjunction: Conjunction,
-      conditions: List[RuleCondition],
-      accountId: AccountId,
-      contactId: Option[ContactId],
-      autoCategorize: Boolean
-  )
-
-  final case class NewTransaction(date: java.time.LocalDate, description: Title, amountMinor: Long, externalId: Option[String])
-
-  /** `failed` lists auto-categorisations that a rule matched but posting rejected (e.g. a locked period). */
-  final case class ImportResult(imported: Int, duplicates: Int, matched: Int, categorized: Int, failed: List[(BankTransactionId, String)])
+  export moneystack.accounting.api.BankingApi.*
 
   def make[F[_]: Async](db: Db[F], posting: Posting[F], banking: Banking[F], contactRepo: Contacts[F]): BankingService[F] =
     new BankingService[F] {

@@ -2,7 +2,7 @@ package moneystack.accounting.service
 
 import moneystack.domain.*
 import moneystack.accounting.domain.*
-import moneystack.accounting.service.LedgerService.SystemAccounts
+import moneystack.accounting.api.LedgerApi.SystemAccounts
 
 import java.time.{Instant, LocalDate}
 import java.util.UUID

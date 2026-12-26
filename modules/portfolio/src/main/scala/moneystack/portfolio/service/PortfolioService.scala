@@ -98,62 +98,7 @@ trait PortfolioService[F[_]] {
 
 object PortfolioService {
 
-  final case class NewAccount(name: Title, kind: AccountKind, tracking: Option[Tracking], currency: CurrencyCode, group: Option[Title])
-
-  final case class NewAsset(symbol: Symbol, name: Title, kind: AssetKind, currency: CurrencyCode)
-
-  /** `symbol` may stand in for `assetId`; an unknown symbol is an error (create the asset first). */
-  final case class NewActivity(
-      accountId: InvestmentAccountId,
-      assetId: Option[AssetId],
-      symbol: Option[Symbol],
-      kind: ActivityType,
-      date: LocalDate,
-      quantity: Option[BigDecimal],
-      unitPrice: Option[BigDecimal],
-      amount: Option[BigDecimal],
-      fee: Option[BigDecimal],
-      currency: CurrencyCode,
-      external: Option[Boolean],
-      counterAccountId: Option[InvestmentAccountId],
-      note: Option[Body]
-  )
-
-  final case class NewLimit(
-      name: Title,
-      year: Int,
-      limitAmount: BigDecimal,
-      currency: CurrencyCode,
-      accountIds: List[InvestmentAccountId],
-      startDate: Option[LocalDate],
-      endDate: Option[LocalDate]
-  )
-
-  /** Unknown symbols in an import become new assets of kind `other` in the row's currency. */
-  final case class ImportReport(rows: Int, imported: Int, duplicates: Int, createdAssets: List[Symbol], errors: List[String])
-
-  final case class Holdings(
-      asOf: LocalDate,
-      currency: CurrencyCode,
-      positions: List[HoldingView],
-      cash: BigDecimal,
-      investments: BigDecimal,
-      total: BigDecimal,
-      costBasis: BigDecimal,
-      unrealized: BigDecimal
-  )
-
-  final case class PerformanceReport(currency: CurrencyCode, returns: Option[Returns], curve: List[ReturnPoint])
-
-  final case class RealizedReport(
-      currency: CurrencyCode,
-      disposals: List[Disposal],
-      proceedsBase: BigDecimal,
-      costBase: BigDecimal,
-      realizedBase: BigDecimal
-  )
-
-  private def money(x: BigDecimal) = x.setScale(2, BigDecimal.RoundingMode.HALF_EVEN)
+  export moneystack.portfolio.api.PortfolioApi.*
 
   def make[F[_]: Async](accountsRepo: Accounts[F], market: Market[F], activityRepo: Activities[F], plans: Plans[F]): PortfolioService[F] =
     new PortfolioService[F] {

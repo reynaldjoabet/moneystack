@@ -128,15 +128,56 @@ lazy val featureModule = Seq(
   Test / fork := true
 ) ++ integrationSettings
 
+// The root app's entities, JSON and pure rules (valuations, model checks, billing), shared by both apps.
+lazy val appCore = (project in file("modules/app-core"))
+  .dependsOn(core)
+  .settings(
+    commonSettings,
+    name                                   := "moneystack-app-core",
+    libraryDependencies += "org.scalameta" %% "munit" % Versions.munit % Test
+  )
+
+/**
+ * The ledger's domain, its migrations, the reports, and the request and response shapes with their JSON: everything
+ * about accounting that doesn't depend on an effect library, shared by the cats module below and the ZIO app.
+ */
+lazy val accountingCore = (project in file("modules/accounting-core"))
+  .dependsOn(core)
+  .settings(
+    commonSettings,
+    name := "moneystack-accounting-core",
+    libraryDependencies ++= Seq(
+      "org.typelevel" %% "cats-core"     % Versions.cats,
+      "io.circe"      %% "circe-generic" % Versions.circe,
+      "io.circe"      %% "circe-parser"  % Versions.circe,
+      "org.scalameta" %% "munit"         % Versions.munit % Test
+    )
+  )
+
 /** General ledger, sales & purchases, inventory, banking and statements (after bigcapital and Akaunting). */
 lazy val accounting = (project in file("modules/accounting"))
-  .dependsOn(platform, testkit % Test)
+  .dependsOn(platform, accountingCore, testkit % Test)
   .configs(Integration)
   .settings(commonSettings, featureModule, name := "moneystack-accounting")
 
+/**
+ * Investment tracking's domain, its migrations, and the request and response shapes with their JSON: everything about
+ * portfolios that doesn't depend on an effect library, shared by the cats module below and the ZIO app.
+ */
+lazy val portfolioCore = (project in file("modules/portfolio-core"))
+  .dependsOn(core)
+  .settings(
+    commonSettings,
+    name := "moneystack-portfolio-core",
+    libraryDependencies ++= Seq(
+      "io.circe"      %% "circe-generic" % Versions.circe,
+      "org.scalameta" %% "munit"         % Versions.munit % Test
+    )
+  )
+
 /** Investment tracking, net worth and planning (after Wealthfolio, Picsou and MoneyMatter). */
 lazy val portfolio = (project in file("modules/portfolio"))
-  .dependsOn(platform, testkit % Test)
+  .dependsOn(platform, portfolioCore, testkit % Test)
   .configs(Integration)
   .settings(commonSettings, featureModule, name := "moneystack-portfolio")
 
@@ -197,9 +238,9 @@ lazy val packagingSettings = Seq(
 )
 
 lazy val root = (project in file("."))
-  .dependsOn(core, accounting, portfolio, budget, testkit % Test)
+  .dependsOn(core, appCore, accounting, portfolio, budget, testkit % Test)
   // `zio` is built and tested with the rest, but never on this app's classpath: both apps have the same classes.
-  .aggregate(core, migrations, platform, testkit, accounting, portfolio, budgetCore, budget, zioApp)
+  .aggregate(core, migrations, platform, testkit, appCore, accountingCore, accounting, portfolioCore, portfolio, budgetCore, budget, zioApp)
   .configs(Integration)
   .enablePlugins(JavaAppPackaging, DockerPlugin)
   .settings(
@@ -241,10 +282,10 @@ lazy val root = (project in file("."))
 /**
  * The same app on ZIO: zio-http, Magnum over HikariCP, ZIO's own config and logging. It shares the domain, the
  * migrations and the JSON with the cats app and has classes of the same names, so an application depends on one of
- * the two, never on both. So far it has users and auth, and the budget module.
+ * the two, never on both. It has every part of the cats app except OpenTelemetry tracing.
  */
 lazy val zioApp = (project in file("modules/zio"))
-  .dependsOn(core, migrations, budgetCore)
+  .dependsOn(core, migrations, appCore, accountingCore, portfolioCore, budgetCore)
   .configs(Integration)
   .enablePlugins(JavaAppPackaging, DockerPlugin)
   .settings(

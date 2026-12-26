@@ -1,9 +1,9 @@
-package moneystack.accounting.service
+package moneystack.accounting.api
 
 import moneystack.domain.*
 import moneystack.accounting.domain.*
-import moneystack.accounting.service.LedgerService.SystemAccounts
-import moneystack.accounting.service.TradeService.NewLine
+import LedgerApi.SystemAccounts
+import TradeApi.NewLine
 
 import java.time.Instant
 import java.util.UUID
@@ -52,21 +52,21 @@ class ResolveLinesSuite extends munit.FunSuite {
 
   test("item lines take prices and accounts from the item") {
     val Right(List(sale)) =
-      TradeService.resolveLines(DocumentKind.Invoice, List(newLine(Some(widget.id), "2", tax = Some(vat.id))), items, rates): @unchecked
+      TradeApi.resolveLines(DocumentKind.Invoice, List(newLine(Some(widget.id), "2", tax = Some(vat.id))), items, rates): @unchecked
     assertEquals(sale.accountId, SystemAccounts.Sales.id)
     assertEquals(sale.unitPriceMinor.value: Long, 2_500L)
     assertEquals(sale.amountMinor.value: Long, 5_000L)
     assertEquals(sale.taxMinor.value: Long, 1_000L)
     assertEquals(sale.taxBps.map(b => b.value: Int), Some(2_000))
 
-    val Right(List(purchase)) = TradeService.resolveLines(DocumentKind.Bill, List(newLine(Some(widget.id), "4")), items, rates): @unchecked
+    val Right(List(purchase)) = TradeApi.resolveLines(DocumentKind.Bill, List(newLine(Some(widget.id), "4")), items, rates): @unchecked
     assertEquals(purchase.accountId, SystemAccounts.Inventory.id)
     assertEquals(purchase.amountMinor.value: Long, 4_000L)
   }
 
   test("inventory lines ignore an account override; other item lines honour it") {
     val other                 = AccountId.assume(UUID.randomUUID())
-    val Right(List(inv, svc)) = TradeService.resolveLines(
+    val Right(List(inv, svc)) = TradeApi.resolveLines(
       DocumentKind.Bill,
       List(newLine(Some(widget.id), "1", account = Some(other)), newLine(Some(consult.id), "1", Some(100), account = Some(other))),
       items,
@@ -79,30 +79,30 @@ class ResolveLinesSuite extends munit.FunSuite {
   test("free lines need an account and a price; unknown and inactive references fail") {
     val acct = SystemAccounts.GeneralExpenses.id
     assertEquals(
-      TradeService.resolveLines(DocumentKind.Bill, List(newLine(None, "1", Some(100))), items, rates),
+      TradeApi.resolveLines(DocumentKind.Bill, List(newLine(None, "1", Some(100))), items, rates),
       Left(LedgerError.LineAccountRequired(1))
     )
     assertEquals(
-      TradeService.resolveLines(DocumentKind.Bill, List(newLine(None, "1", account = Some(acct))), items, rates),
+      TradeApi.resolveLines(DocumentKind.Bill, List(newLine(None, "1", account = Some(acct))), items, rates),
       Left(LedgerError.LinePriceRequired(1))
     )
     assertEquals(
-      TradeService.resolveLines(DocumentKind.Bill, List(newLine(Some(consult.id), "1")), items, rates),
+      TradeApi.resolveLines(DocumentKind.Bill, List(newLine(Some(consult.id), "1")), items, rates),
       Left(LedgerError.LinePriceRequired(1))
     ) // no cost price on the service
     assertEquals(
-      TradeService.resolveLines(DocumentKind.Invoice, List(newLine(Some(retired.id), "1")), items, rates),
+      TradeApi.resolveLines(DocumentKind.Invoice, List(newLine(Some(retired.id), "1")), items, rates),
       Left(LedgerError.InactiveItem(retired.sku))
     )
     val ghost = TaxRateId.assume(UUID.randomUUID())
     assertEquals(
-      TradeService.resolveLines(DocumentKind.Invoice, List(newLine(Some(consult.id), "1", tax = Some(ghost))), items, rates),
+      TradeApi.resolveLines(DocumentKind.Invoice, List(newLine(Some(consult.id), "1", tax = Some(ghost))), items, rates),
       Left(LedgerError.UnknownTaxRate(ghost))
     )
   }
 
   test("fractional quantities round the line amount half-even") {
-    val Right(List(l)) = TradeService.resolveLines(
+    val Right(List(l)) = TradeApi.resolveLines(
       DocumentKind.Invoice,
       List(newLine(None, "0.333333", Some(1_000), account = Some(SystemAccounts.Sales.id))),
       items,

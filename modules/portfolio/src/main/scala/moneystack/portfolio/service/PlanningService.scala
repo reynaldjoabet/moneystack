@@ -24,17 +24,7 @@ trait PlanningService[F[_]] {
 
 object PlanningService {
 
-  final case class NewGoal(
-      name: Title,
-      targetAmount: BigDecimal,
-      currency: CurrencyCode,
-      targetDate: Option[LocalDate],
-      monthlyContribution: Option[BigDecimal],
-      expectedAnnualReturn: Option[BigDecimal],
-      funding: List[GoalFunding]
-  )
-
-  final case class GoalProgress(goal: Goal, currentValue: BigDecimal, overview: SaveUpOverview)
+  export moneystack.portfolio.api.PlanningApi.*
 
   def make[F[_]: Async](portfolio: PortfolioService[F], accounts: Accounts[F], plans: Plans[F]): PlanningService[F] =
     new PlanningService[F] {
