@@ -91,6 +91,11 @@ With a `RefinedType`, `.value` belongs only in the companion (`plus`, `total` on
 database codecs. A `.value` in a service means an operation is missing from the companion; a `.value`
 on text means the type should be a `RefinedSubtype`.
 
+`AmountMinor` has `Zero`, `plus`, `minus`, `negate`, `isZero`, `isPositive`, `isNegative`, `bpsOf` and,
+on a collection, `total`. The arithmetic throws on overflow instead of wrapping around. The ledger
+engine (`Ledger.line`, `Ledger.balance`, `AccountTotals`) still calculates in plain `Long`, so amounts
+handed to it are unwrapped with `.value` there.
+
 There is no runtime difference. Checked with `javap`: both kinds compile to the underlying type (a
 `Ticker` and an `Exchange` field are both `java.lang.String`, an `AmountMinor` field is a primitive
 `long`), and `.value` and `assume` are inlined, with no call left. Boxing happens only in generic

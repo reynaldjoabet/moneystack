@@ -83,7 +83,7 @@ object TradeService {
             _     <- Either.cond(b.lines.nonEmpty, (), LedgerError.NoLines)
             _     <- Either.cond(!due.isBefore(b.date), (), LedgerError.DueBeforeIssue(b.date, due))
             lines <- resolveLines(kind, b.lines, itemMap, rateList.map(r => r.id -> r).toMap)
-            _     <- Either.cond(lines.map(l => l.amountMinor.value + l.taxMinor.value).sum > 0L, (), LedgerError.ZeroTotal)
+            _     <- Either.cond(lines.map(l => l.amountMinor.plus(l.taxMinor)).total.isPositive, (), LedgerError.ZeroTotal)
           } yield (c, lines)
 
           (for {
@@ -110,8 +110,8 @@ object TradeService {
         by: UserId,
         now: Instant
     ): R[DocumentDetails] = {
-      val subtotal = lines.map(_.amountMinor.value: Long).sum
-      val tax      = lines.map(_.taxMinor.value: Long).sum
+      val subtotal = lines.map(_.amountMinor).total
+      val tax      = lines.map(_.taxMinor).total
       for {
         n <- lift(documentRepo.nextNumber(s, kind.key))
         number = f"${kind.prefix}-$n%06d"
@@ -137,9 +137,9 @@ object TradeService {
           rate,
           b.reference,
           b.memo,
-          AmountMinor.assume(subtotal),
-          AmountMinor.assume(tax),
-          PriceMinor.assume(subtotal + tax),
+          subtotal,
+          tax,
+          PriceMinor.assume(subtotal.plus(tax).value), // checked above: the total is positive
           entry.lines.head.baseAmountMinor,
           entry.header.id,
           None,
@@ -329,8 +329,8 @@ object TradeService {
           allocs.map(a => JournalLine(controlAccount(kind), kind.controlSide.opposite, a.amountMinor, Some(c.id)))
         entry <- posting.postIn(s, header, lines, chart)
         booked = allocs.zip(entry.lines.drop(1)).map { case (a, p) => a.copy(baseMinor = p.baseAmountMinor) }
-        diff   = booked.map(a => a.baseMinor.value - a.documentBaseMinor.value).sum
-        fx <- if (diff == 0L) EitherT.rightT[F, LedgerError](Option.empty[JournalEntryId])
+        diff   = booked.map(a => a.baseMinor.minus(a.documentBaseMinor)).total
+        fx <- if (diff.isZero) EitherT.rightT[F, LedgerError](Option.empty[JournalEntryId])
         else lift(posting.header(
           b.date,
           JournalRef.option(number),
@@ -348,7 +348,7 @@ object TradeService {
               Trade.fxLines(
                 kind,
                 c.id,
-                diff,
+                diff.value,
                 controlAccount(kind),
                 SystemAccounts.ExchangeGainLoss.id
               ),

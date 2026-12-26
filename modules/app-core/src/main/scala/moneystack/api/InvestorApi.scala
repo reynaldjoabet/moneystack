@@ -54,9 +54,9 @@ object InvestorApi {
       portfolioId = p.id,
       asOf = now,
       lines = lines,
-      totalMarketValueMinor = AmountMinor.assume(lines.map(_.marketValueMinor.value).sum),
-      totalCostBasisMinor = AmountMinor.assume(lines.map(_.costBasisMinor.value).sum),
-      unrealizedPnLMinor = AmountMinor.assume(lines.map(_.unrealizedPnLMinor.value).sum)
+      totalMarketValueMinor = lines.map(_.marketValueMinor).total,
+      totalCostBasisMinor = lines.map(_.costBasisMinor).total,
+      unrealizedPnLMinor = lines.map(_.unrealizedPnLMinor).total
     )
   }
 
@@ -65,16 +65,15 @@ object InvestorApi {
    * Modified Dietz or true TWR calculation against a benchmark.
    */
   def performance(v: Valuation, asOf: LocalDate): PortfolioPerformance = {
-    val cost = v.totalCostBasisMinor.value.toDouble
-    val pnl  = v.unrealizedPnLMinor.value.toDouble
-    val twr  = if (cost == 0) 0 else math.round(pnl / cost * 10_000).toInt
+    // A loss reads as 0 and a gain is capped at 1000%: Bps holds 0 to 100 000.
+    val twr = v.unrealizedPnLMinor.bpsOf(v.totalCostBasisMinor).fold(0)(_.max(0).min(100_000).toInt)
     PortfolioPerformance(
       portfolioId = v.portfolioId,
       asOf = asOf,
       marketValueMinor = v.totalMarketValueMinor,
       costBasisMinor = v.totalCostBasisMinor,
       unrealizedPnLMinor = v.unrealizedPnLMinor,
-      twrBpsToDate = Bps.assume(twr.max(0).min(100_000))
+      twrBpsToDate = Bps.assume(twr)
     )
   }
 

@@ -249,18 +249,19 @@ object Trade {
       taxAccount: AccountId
   ): List[JournalLine] = {
     val lineSide = kind.controlSide.opposite
-    val total    = lines.map(l => l.amountMinor.value + l.taxMinor.value).sum
-    val taxes    = lines.flatMap(l => l.taxRateId.map(_ -> (l.taxMinor.value: Long)))
-    val taxSums  = taxes.map(_._1).distinct.map(id => taxes.filter(_._1 == id).map(_._2).sum)
+    val total    = lines.map(l => l.amountMinor.plus(l.taxMinor)).total
+    val taxes    = lines.flatMap(l => l.taxRateId.map(_ -> l.taxMinor))
+    val taxSums  = taxes.map(_._1).distinct.map(id => taxes.filter(_._1 == id).map(_._2).total)
 
-    Ledger.line(controlAccount, kind.controlSide, total, Some(contactId)).toList ++
+    // Ledger.line works in plain minor units (Long), like the rest of the ledger engine.
+    Ledger.line(controlAccount, kind.controlSide, total.value, Some(contactId)).toList ++
       lines.flatMap(l => Ledger.line(l.accountId, lineSide, l.amountMinor.value, None)) ++
-      taxSums.flatMap(sum => Ledger.line(taxAccount, lineSide, sum, None))
+      taxSums.flatMap(sum => Ledger.line(taxAccount, lineSide, sum.value, None))
   }
 
   /** Base-currency value of each non-zero document line, read back from the posted entry. */
   def lineBases(posted: List[PostedLine], lines: List[DocumentLine]): Map[Int, Long] =
-    lines.filter(_.amountMinor.value != 0L)
+    lines.filterNot(_.amountMinor.isZero)
       .zip(posted.drop(1))
       .map { case (l, p) => l.lineNo -> (p.baseAmountMinor.value: Long) }
       .toMap

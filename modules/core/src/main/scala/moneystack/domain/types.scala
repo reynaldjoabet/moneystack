@@ -116,7 +116,38 @@ object CurrencyCode extends RefinedSubtype[String, Match["^[A-Z]{3}$"]] {
 
 /** Money in minor units. Sign carries meaning (-ve = outflow / loss). */
 type AmountMinor = AmountMinor.T
-object AmountMinor extends RefinedType[Long, Pure] {}
+object AmountMinor extends RefinedType[Long, Pure] {
+
+  val Zero: AmountMinor = AmountMinor(0L)
+
+  // The arithmetic throws ArithmeticException on overflow instead of wrapping around to a wrong amount.
+  extension (amount: AmountMinor) {
+    inline def plus(other: AmountMinor): AmountMinor  = assume(Math.addExact(amount.value, other.value))
+    inline def minus(other: AmountMinor): AmountMinor = assume(Math.subtractExact(amount.value, other.value))
+    inline def negate: AmountMinor                    = assume(Math.negateExact(amount.value))
+
+    inline def isZero: Boolean     = amount.value == 0L
+    inline def isPositive: Boolean = amount.value > 0L
+    inline def isNegative: Boolean = amount.value < 0L
+
+    /** `amount` as a share of `base`, in basis points rounded half up; `None` when `base` is zero. */
+    def bpsOf(base: AmountMinor): Option[BigDecimal] =
+      Option.when(base.value != 0L)(
+        (BigDecimal(amount.value) * 10_000 / base.value).setScale(0, BigDecimal.RoundingMode.HALF_UP)
+      )
+  }
+
+  extension (amounts: Iterable[AmountMinor]) {
+
+    /** The sum, with overflow checked. The accumulator is a primitive `long`, so only the elements are boxed. */
+    def total: AmountMinor = {
+      var sum = 0L
+      val it  = amounts.iterator
+      while (it.hasNext) sum = Math.addExact(sum, it.next().value)
+      assume(sum)
+    }
+  }
+}
 
 /** Strictly-positive amount (subscription prices, payment values). */
 type PriceMinor = PriceMinor.T

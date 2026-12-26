@@ -66,18 +66,16 @@ object TradeReports {
   }
 
   private def buckets(docs: List[AgingDocument]): AgingBuckets = {
-    val sums = Array.fill(5)(0L)
-    docs.foreach { d =>
-      val i = d.daysOverdue match {
-        case 0L            => 0
-        case n if n <= 30L => 1
-        case n if n <= 60L => 2
-        case n if n <= 90L => 3
-        case _             => 4
-      }
-      sums(i) += d.openBaseMinor.value
+    def bucket(daysOverdue: Long): Int = daysOverdue match {
+      case 0L            => 0
+      case n if n <= 30L => 1
+      case n if n <= 60L => 2
+      case n if n <= 90L => 3
+      case _             => 4
     }
-    AgingBuckets(minor(sums(0)), minor(sums(1)), minor(sums(2)), minor(sums(3)), minor(sums(4)), minor(sums.sum))
+    val sums       = docs.groupMap(d => bucket(d.daysOverdue))(_.openBaseMinor).view.mapValues(_.total).toMap
+    def in(i: Int) = sums.getOrElse(i, AmountMinor.Zero)
+    AgingBuckets(in(0), in(1), in(2), in(3), in(4), docs.map(_.openBaseMinor).total)
   }
 
   // ---- sales tax liability ----
@@ -124,9 +122,9 @@ object TradeReports {
         minor(collected - paid)
       )
     }
-    val collected = rows.map(_.taxCollectedMinor.value: Long).sum
-    val paid      = rows.map(_.taxPaidMinor.value: Long).sum
-    SalesTax(from, to, currency, rows, minor(collected), minor(paid), minor(collected - paid))
+    val collected = rows.map(_.taxCollectedMinor).total
+    val paid      = rows.map(_.taxPaidMinor).total
+    SalesTax(from, to, currency, rows, collected, paid, collected.minus(paid))
   }
 
   // ---- inventory valuation ----
@@ -149,7 +147,7 @@ object TradeReports {
       val avg = Option.when(s.quantity > 0)((BigDecimal(s.valueMinor) / s.quantity).setScale(4, RoundingMode.HALF_EVEN))
       InventoryRow(i.id, i.sku, i.name, s.quantity, minor(s.valueMinor), avg)
     }
-    InventoryValuation(asOf, currency, rows, minor(rows.map(_.valueMinor.value: Long).sum))
+    InventoryValuation(asOf, currency, rows, rows.map(_.valueMinor).total)
   }
 
   private def minor(l: Long): AmountMinor = AmountMinor.assume(l)

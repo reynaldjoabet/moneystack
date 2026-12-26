@@ -41,7 +41,7 @@ final class TradeService(xa: TransactorZIO, posting: Posting) {
       _       <- check(b.lines.nonEmpty, LedgerError.NoLines)
       _       <- check(!due.isBefore(b.date), LedgerError.DueBeforeIssue(b.date, due))
       lines   <- resolveLines(kind, b.lines, itemMap, TaxRates.list.map(r => r.id -> r).toMap)
-      _       <- check(lines.map(l => l.amountMinor.value + l.taxMinor.value).sum > 0L, LedgerError.ZeroTotal)
+      _       <- check(lines.map(l => l.amountMinor.plus(l.taxMinor)).total.isPositive, LedgerError.ZeroTotal)
       rate    <- posting.rate(c.currency, b.exchangeRate, b.date)
       details <- issue(kind, DocumentId.assume(UUID.randomUUID()), c, b, due, rate, lines, itemMap, posting.chart, by, now)
       _ = Office.addEvent(DocumentEvent(details.document.id, DocumentEventKind.Issued, None, Some(by), now))
@@ -61,8 +61,8 @@ final class TradeService(xa: TransactorZIO, posting: Posting) {
       by: UserId,
       now: Instant
   )(using DbTx): R[DocumentDetails] = {
-    val subtotal = lines.map(_.amountMinor.value: Long).sum
-    val tax      = lines.map(_.taxMinor.value: Long).sum
+    val subtotal = lines.map(_.amountMinor).total
+    val tax      = lines.map(_.taxMinor).total
     val number   = f"${kind.prefix}-${Documents.nextNumber(kind.key)}%06d"
     val header   =
       posting.header(b.date, JournalRef.option(number), b.memo, c.currency, rate, kind.documentSource, Some(id.value), Some(by), now)
@@ -79,9 +79,9 @@ final class TradeService(xa: TransactorZIO, posting: Posting) {
         rate,
         b.reference,
         b.memo,
-        AmountMinor.assume(subtotal),
-        AmountMinor.assume(tax),
-        PriceMinor.assume(subtotal + tax),
+        subtotal,
+        tax,
+        PriceMinor.assume(subtotal.plus(tax).value), // checked above: the total is positive
         entry.lines.head.baseAmountMinor,
         entry.header.id,
         None,
@@ -263,9 +263,9 @@ final class TradeService(xa: TransactorZIO, posting: Posting) {
         allocs.map(a => JournalLine(controlAccount(kind), kind.controlSide.opposite, a.amountMinor, Some(c.id)))
       entry <- posting.post(header, lines, chart)
       booked = allocs.zip(entry.lines.drop(1)).map((a, p) => a.copy(baseMinor = p.baseAmountMinor))
-      diff   = booked.map(a => a.baseMinor.value - a.documentBaseMinor.value).sum
+      diff   = booked.map(a => a.baseMinor.minus(a.documentBaseMinor)).total
       fx <-
-        if (diff == 0L) Right(None)
+        if (diff.isZero) Right(None)
         else {
           val h = posting.header(
             b.date,
@@ -278,7 +278,7 @@ final class TradeService(xa: TransactorZIO, posting: Posting) {
             Some(by),
             now
           )
-          posting.post(h, Trade.fxLines(kind, c.id, diff, controlAccount(kind), SystemAccounts.ExchangeGainLoss.id), chart).map(e =>
+          posting.post(h, Trade.fxLines(kind, c.id, diff.value, controlAccount(kind), SystemAccounts.ExchangeGainLoss.id), chart).map(e =>
             Some(e.header.id)
           )
         }

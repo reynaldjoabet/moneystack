@@ -90,7 +90,7 @@ object FinancialReports {
         TrialBalanceRow(a.id, a.code, a.name, a.accountType, minor(net.max(0L)), minor((-net).max(0L)))
       }
     }
-    TrialBalance(asOf, currency, rows, minor(rows.map(_.debitMinor.value: Long).sum), minor(rows.map(_.creditMinor.value: Long).sum))
+    TrialBalance(asOf, currency, rows, rows.map(_.debitMinor).total, rows.map(_.creditMinor).total)
   }
 
   def profitAndLoss(
@@ -106,21 +106,21 @@ object FinancialReports {
     val expenses    = s(Set(AccountType.Expense))
     val otherIncome = s(Set(AccountType.OtherIncome))
     val otherExp    = s(Set(AccountType.OtherExpense))
-    val gross       = income.totalMinor.value - costOfSales.totalMinor.value
-    val operating   = gross - expenses.totalMinor.value
-    val net         = operating + otherIncome.totalMinor.value - otherExp.totalMinor.value
+    val gross       = income.totalMinor.minus(costOfSales.totalMinor)
+    val operating   = gross.minus(expenses.totalMinor)
+    val net         = operating.plus(otherIncome.totalMinor).minus(otherExp.totalMinor)
     ProfitAndLoss(
       from,
       to,
       currency,
       income,
       costOfSales,
-      minor(gross),
+      gross,
       expenses,
-      minor(operating),
+      operating,
       otherIncome,
       otherExp,
-      minor(net)
+      net
     )
   }
 
@@ -139,10 +139,10 @@ object FinancialReports {
     val longTermLiabilities = s(Set(LongTermLiability))
     val equity              = s(Set(Equity))
 
-    val retained         = netIncome(accounts, totals)
+    val retained         = minor(netIncome(accounts, totals))
     val totalAssets      = sum(currentAssets, fixedAssets, nonCurrentAssets)
     val totalLiabilities = sum(currentLiabilities, longTermLiabilities)
-    val totalEquity      = equity.totalMinor.value + retained
+    val totalEquity      = equity.totalMinor.plus(retained)
 
     BalanceSheet(
       asOf,
@@ -150,14 +150,14 @@ object FinancialReports {
       currentAssets,
       fixedAssets,
       nonCurrentAssets,
-      minor(totalAssets),
+      totalAssets,
       currentLiabilities,
       longTermLiabilities,
-      minor(totalLiabilities),
+      totalLiabilities,
       equity,
-      minor(retained),
-      minor(totalEquity),
-      minor(totalLiabilities + totalEquity)
+      retained,
+      totalEquity,
+      totalLiabilities.plus(totalEquity)
     )
   }
 
@@ -182,7 +182,7 @@ object FinancialReports {
       if (open == 0L && lines.isEmpty) None
       else {
         val (closing, out) = lines.foldLeft((open, Vector.empty[GeneralLedgerLine])) { case ((bal, acc), r) =>
-          val amount   = r.baseAmountMinor.value: Long
+          val amount   = r.baseAmountMinor.value // into the Long running balance, as Ledger.balance works
           val (dr, cr) = if (r.side == Side.Debit) (amount, 0L) else (0L, amount)
           val next     = bal + Ledger.balance(a.accountType, dr, cr)
           (next, acc :+ GeneralLedgerLine(r.entryId, r.date, r.reference, r.memo, minor(dr), minor(cr), minor(next)))
@@ -214,12 +214,12 @@ object FinancialReports {
         .filter(_ != 0L)
         .map(bal => Line(a.id, a.code, a.name, minor(bal)))
     }
-    Section(lines, minor(lines.map(_.amountMinor.value: Long).sum))
+    Section(lines, lines.map(_.amountMinor).total)
   }
 
   private def sorted(accounts: List[Account]): List[Account] = accounts.sortBy(_.code.value: String)
 
-  private def sum(sections: Section*): Long = sections.map(_.totalMinor.value: Long).sum
+  private def sum(sections: Section*): AmountMinor = sections.map(_.totalMinor).total
 
   private def minor(l: Long): AmountMinor = AmountMinor.assume(l)
 }
