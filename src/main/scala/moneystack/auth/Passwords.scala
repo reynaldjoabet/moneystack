@@ -32,7 +32,7 @@ object Passwords {
    */
   def verify[F[_]: Sync](password: String, hash: Option[PasswordHash]): F[Boolean] =
     Sync[F].blocking {
-      val matches = password.isBcryptedSafeBounded(hash.fold(Dummy)(_.value)).getOrElse(false)
+      val matches = password.isBcryptedSafeBounded(hash.fold(Dummy)(_.encoded)).getOrElse(false)
       matches && hash.isDefined
     }
 

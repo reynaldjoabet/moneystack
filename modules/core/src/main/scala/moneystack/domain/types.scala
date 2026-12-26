@@ -55,8 +55,36 @@ object Email extends RefinedSubtype[String, EmailConstraint] {}
 type DisplayName = DisplayName.T
 object DisplayName extends RefinedSubtype[String, Not[Blank] & MaxLength[120]] {}
 
-type PasswordHash = PasswordHash.T
-object PasswordHash extends RefinedType[String, Not[Blank] & MaxLength[120]] {}
+/**
+ * A bcrypt hash, in its encoded form (`$2a$12$...`). Not an iron type, because those print their value, and `User` is
+ * a case class whose `toString` would then show the hash in any log line or failed assertion that prints a user.
+ * `encoded` is only for the database codec and for bcrypt.
+ */
+final class PasswordHash private (val encoded: String) {
+  override def toString: String = "PasswordHash(<hidden>)"
+
+  override def equals(other: Any): Boolean = other match {
+    case that: PasswordHash => that.encoded == encoded
+    case _                  => false
+  }
+
+  override def hashCode: Int = encoded.hashCode
+}
+
+object PasswordHash {
+
+  /** The column is `varchar(120)`; a bcrypt hash is 60 characters. */
+  inline val MaxChars = 120
+
+  /** For a value from outside: not blank and at most `MaxChars` characters. */
+  def either(encoded: String): Either[String, PasswordHash] =
+    if (encoded.isBlank) Left("password hash must not be blank")
+    else if (encoded.length > MaxChars) Left(s"password hash must be at most $MaxChars characters")
+    else Right(new PasswordHash(encoded))
+
+  /** For a value already known to be a hash: what bcrypt returned, or a row read from our own table. */
+  def assume(encoded: String): PasswordHash = new PasswordHash(encoded)
+}
 
 /** Telegram chat id, signed Long. */
 type TelegramChatId = TelegramChatId.T

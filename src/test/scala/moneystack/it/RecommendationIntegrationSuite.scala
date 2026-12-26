@@ -45,7 +45,7 @@ class RecommendationIntegrationSuite extends moneystack.testkit.PostgresSuite[Re
     env.users.create(User(
       UserId.assume(UUID.randomUUID()),
       Email.applyUnsafe(s"u-${UUID.randomUUID()}@example.com"),
-      PasswordHash.applyUnsafe("x"),
+      PasswordHash.assume("x"),
       DisplayName.applyUnsafe("Test"),
       Role.Investor,
       Locale.EN,

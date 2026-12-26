@@ -70,7 +70,8 @@ lazy val core = (project in file("modules/core"))
       "io.github.iltotore" %% "iron"          % Versions.iron,
       "io.github.iltotore" %% "iron-circe"    % Versions.iron,
       "io.circe"           %% "circe-core"    % Versions.circe,
-      "io.circe"           %% "circe-generic" % Versions.circe
+      "io.circe"           %% "circe-generic" % Versions.circe,
+      "org.scalameta"      %% "munit"         % Versions.munit % Test
     )
   )
 

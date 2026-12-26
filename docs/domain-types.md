@@ -63,7 +63,8 @@ the `Pure` constraint, which accepts any value: they are just separate types.
   `CurrencyCode`.
 - **Neither:** `PasswordHash` and tokens. Iron's types print their value (`s"$hash"` works with either
   kind), so a value that must not reach a log is a small final class with its own `toString`.
-  `PasswordHash` is still a `RefinedType` in the code.
+  `PasswordHash` is one: its `toString` is `PasswordHash(<hidden>)`, so a `User` printed in a log or a
+  failed assertion doesn't show the hash, and `encoded` gives the hash to the database codec and bcrypt.
 
 ### What each kind refuses
 

@@ -22,7 +22,7 @@ final class Passwords(permits: Semaphore) {
    */
   def verify(password: String, hash: Option[PasswordHash]): UIO[Boolean] =
     permits.withPermit(ZIO.attemptBlocking {
-      val matches = password.isBcryptedSafeBounded(hash.fold(Passwords.Dummy)(_.value)).getOrElse(false)
+      val matches = password.isBcryptedSafeBounded(hash.fold(Passwords.Dummy)(_.encoded)).getOrElse(false)
       matches && hash.isDefined
     }).orDie
 }

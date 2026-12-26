@@ -31,7 +31,7 @@ object Codecs {
   // ---- scalars ----
   val email: Codec[Email]                 = varchar(254).refined[EmailConstraint].imap(Email.assume)(_.value)
   val displayName: Codec[DisplayName]     = varchar(120).refined[Not[Blank] & MaxLength[120]].imap(DisplayName.assume)(identity)
-  val passwordHash: Codec[PasswordHash]   = varchar(120).imap(PasswordHash.assume)(_.value)
+  val passwordHash: Codec[PasswordHash]   = varchar(120).imap(PasswordHash.assume)(_.encoded)
   val telegramChat: Codec[TelegramChatId] = int8.imap(TelegramChatId.assume)(_.value)
 
   val ticker: Codec[Ticker]         = varchar(10).refined[Match["^[A-Z][A-Z0-9.]{0,9}$"]].imap(Ticker.assume)(_.value)

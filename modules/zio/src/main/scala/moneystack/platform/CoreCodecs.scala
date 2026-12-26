@@ -40,7 +40,7 @@ object CoreCodecs {
   given body: DbCodec[Body]                   = checked(DbCodec[String], Body.either, identity)
   given currency: DbCodec[CurrencyCode]       = checked(DbCodec[String], CurrencyCode.either, identity)
   given displayName: DbCodec[DisplayName]     = checked(DbCodec[String], DisplayName.either, identity)
-  given passwordHash: DbCodec[PasswordHash]   = DbCodec[String].biMap(PasswordHash.assume, _.value)
+  given passwordHash: DbCodec[PasswordHash]   = DbCodec[String].biMap(PasswordHash.assume, _.encoded)
   given telegramChat: DbCodec[TelegramChatId] = DbCodec[Long].biMap(TelegramChatId.assume, _.value)
   given locale: DbCodec[Locale]               = enumOf(Locale.parse, Locale.render)
   given role: DbCodec[Role]                   = enumOf(Role.parse, Role.render)
