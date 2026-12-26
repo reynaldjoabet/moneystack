@@ -44,4 +44,13 @@ object CoreCodecs {
   given telegramChat: DbCodec[TelegramChatId] = DbCodec[Long].biMap(TelegramChatId.assume, _.value)
   given locale: DbCodec[Locale]               = enumOf(Locale.parse, Locale.render)
   given role: DbCodec[Role]                   = enumOf(Role.parse, Role.render)
+
+  given amountMinor: DbCodec[AmountMinor] = DbCodec[Long].biMap(AmountMinor.assume, _.value)
+  given priceMinor: DbCodec[PriceMinor]   = checked(DbCodec[Long], PriceMinor.either, _.value)
+  given bps: DbCodec[Bps]                 = checked(DbCodec[Int], Bps.either, _.value)
+  given weightBps: DbCodec[WeightBps]     = checked(DbCodec[Int], WeightBps.either, _.value)
+  given quantity: DbCodec[Quantity]       = checked(DbCodec[BigDecimal], Quantity.positive, _.value)
+
+  // Plain decimals (money, units, prices and rates) need no codec of ours: Magnum reads and writes `BigDecimal`
+  // as it is, at whatever scale the NUMERIC column has.
 }

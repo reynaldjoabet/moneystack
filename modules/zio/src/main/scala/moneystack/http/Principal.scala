@@ -25,6 +25,10 @@ final class Principal(tokens: Tokens, users: Users) {
         }
     }
 
+  /** Callers who hold `role`; anyone else signed in is `Forbidden`. */
+  def withRole(role: Role): Auth =
+    req => user(req).map(_.flatMap(u => if (u.role == role) Right(u.id) else Left(AuthFailure.Forbidden)))
+
   /** Any signed-in caller, whatever their role (personal finance features). */
   val known: Auth = req => user(req).map(_.map(_.id))
 }

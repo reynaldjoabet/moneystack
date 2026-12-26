@@ -16,11 +16,14 @@ mounts three feature modules, each with its own Postgres schema and routes.
 | `modules/portfolio` | `moneystack.portfolio` | investments, performance, goals, FIRE, net worth (schema `portfolio`) |
 | `modules/budget` | `moneystack.budget` | wallets, transactions, budgets, schedules, rules (schema `budget`) |
 | `modules/migrations` | `moneystack.platform` | Flyway `Migrations` and the root app's scripts (`db/migration/app`) |
-| `modules/budget-core` | `moneystack.budget` | budget domain, request/response types (`api`), JSON and migrations shared by both apps |
-| `modules/zio` | `moneystack` | the same app on ZIO + zio-http + Magnum: users/auth and budget so far |
+| `modules/accounting-core` | `moneystack.accounting` | accounting domain, `api` (errors, requests, pure rules), reports, JSON and migrations shared by both apps |
+| `modules/portfolio-core` | `moneystack.portfolio` | the same for portfolio |
+| `modules/budget-core` | `moneystack.budget` | the same for budget |
+| `modules/app-core` | `moneystack` | the root app's entities, `api` (InvestorApi, SubscriptionApi) and `AppJson`, shared by both apps |
+| `modules/zio` | `moneystack` | the whole app on ZIO + zio-http + Magnum: same paths, JSON, statuses and tables |
 | root | `moneystack` | users/auth, model portfolios, subscriptions; `Main` is the only composition root |
 
-Feature modules depend on `platform` (and `budget` on `budget-core`) only, never on each other or on the root app. Each exposes a
+Feature modules depend on `platform` (and each on its own `*-core`) only, never on each other or on the root app. Each exposes a
 `XxxModule.make(pool, currency)` and `routes(auth)`; `Main` wires them.
 
 ## Commands

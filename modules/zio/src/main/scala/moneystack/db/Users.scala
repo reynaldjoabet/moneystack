@@ -25,6 +25,9 @@ final class Users(xa: TransactorZIO) {
   def findByEmail(email: Email): UIO[Option[User]] =
     Db.connect(xa)(sql"SELECT $Cols FROM users WHERE email = $email".query[User].run().headOption)
 
+  def setRole(id: UserId, role: Role): UIO[Option[User]] =
+    Db.connect(xa)(sql"UPDATE users SET role = $role WHERE id = $id RETURNING $Cols".returning[User].run().headOption)
+
   /** Replaces the password hash and revokes every token issued so far. */
   def setPassword(id: UserId, hash: PasswordHash): UIO[Option[User]] =
     Db.connect(xa)(

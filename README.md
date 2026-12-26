@@ -183,9 +183,10 @@ chart's `stat` Service port is 31024, but HAProxy serves stats and metrics on 10
 
 ### The ZIO app
 
-`modules/zio` is the same app on ZIO, zio-http and Magnum, so far with users and auth and the budget module. It
-reads the same environment variables, uses the same tables and migrations, and answers the same JSON on the same
-paths. Its classes have the same names and packages as the cats app's (`moneystack.budget.service.MoneyService`),
+`modules/zio` is the same app on ZIO, zio-http and Magnum: users and auth, model portfolios, subscriptions, and the
+accounting, portfolio and budget modules. It reads the same environment variables, uses the same tables and
+migrations, and answers the same JSON on the same paths. What has no effects (domain types, errors, request and
+response types, rules, JSON, migrations) lives in the `*-core` modules and `app-core`, which both apps use. Its classes have the same names and packages as the cats app's (`moneystack.budget.service.MoneyService`),
 so depend on one of the two apps, never on both, and run only one of them against a database.
 
 ```sh
@@ -193,8 +194,9 @@ DB_USER=moneystack DB_NAME=moneystack AUTH_JWT_SECRET=$(openssl rand -base64 48)
 sbt --client zioApp/Docker/publishLocal   # builds moneystack-zio:latest
 ```
 
-Password reset emails are kept in memory (`SandboxMailer`) and not sent; unlike the cats app's sandbox, the token
-is never logged.
+Password reset emails, Telegram messages and push notifications are kept in memory (`SandboxMailer`,
+`SandboxNotifications`) and not sent; unlike the cats app's sandboxes, their text is never logged. Market data, the
+payment gateway and the CRM are sandboxes too. OpenTelemetry tracing is not ported yet.
 
 ## Developing
 

@@ -1,12 +1,14 @@
 package moneystack
 
 import moneystack.auth.{Passwords, Tokens}
+import moneystack.accounting.AccountingModule
 import moneystack.budget.BudgetModule
 import moneystack.config.{AppConfig, DbConfig}
 import moneystack.db.{AuditLog, PasswordResets, Users}
 import moneystack.external.SandboxMailer
 import moneystack.http.{AuthRoutes, HealthRoutes, Principal}
 import moneystack.platform.{LogContext, Migrations}
+import moneystack.portfolio.PortfolioModule
 import moneystack.service.PasswordResetService
 
 import com.augustnagro.magnum.magzio.TransactorZIO
@@ -18,13 +20,13 @@ import zio.logging.backend.SLF4J
 import javax.sql.DataSource
 
 /**
- * The ZIO app: users and auth, and the budget module, on the same database and with the same API as the cats app's
- * parts of the same name. Run one of the two apps against a database, not both: they share tables.
+ * The ZIO app: the same database and API as the cats app, on ZIO, zio-http and Magnum. Run one of the two apps
+ * against a database, not both: they share tables, and the ledger's numbering assumes one writer per database.
  */
 object Main extends ZIOAppDefault {
 
   /** The app's own migrations, then each module's: the order they are applied in. */
-  val migrations: List[String] = List("app", BudgetModule.migrations)
+  val migrations: List[String] = List("app", AccountingModule.migrations, PortfolioModule.migrations, BudgetModule.migrations)
 
   override val bootstrap: ZLayer[ZIOAppArgs, Any, Any] = Runtime.removeDefaultLoggers >>> SLF4J.slf4j
 
@@ -76,8 +78,9 @@ object Main extends ZIOAppDefault {
       cfg      <- ZIO.service[AppConfig]
       draining <- ZIO.service[HealthRoutes.Draining]
       routes   <- App.routes
-      // Allowed on purpose for now, so said at every start: there is no mail provider yet.
+      // Allowed on purpose for now, so said at every start: there are no real providers yet.
       _    <- ZIO.logWarning("Password reset emails are kept in memory, not sent: no mail provider is configured")
+      _    <- ZIO.logWarning("Payments, CRM, market data and notifications are sandboxes: nothing is charged or sent")
       port <- Server.install(routes)
       _    <- ZIO.logInfo("Listening") @@ LogContext.kv("host" -> cfg.http.host, "port" -> port)
       // On interrupt (SIGTERM), before the server is released: report not-ready, then give load balancers
@@ -105,7 +108,8 @@ object Main extends ZIOAppDefault {
     AuthRoutes.layer,
     HealthRoutes.draining,
     HealthRoutes.layer,
-    BudgetModule.layer,
+    App.modules,
+    App.rootParts,
     serverConfig,
     Server.live
   )

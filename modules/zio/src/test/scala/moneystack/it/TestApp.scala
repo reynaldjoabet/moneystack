@@ -2,13 +2,15 @@ package moneystack.it
 
 import moneystack.App
 import moneystack.auth.{Passwords, Tokens}
+import moneystack.accounting.AccountingModule
 import moneystack.budget.BudgetModule
 import moneystack.config.*
 import moneystack.db.{AuditLog, PasswordResets, Users}
 import moneystack.domain.CurrencyCode
-import moneystack.external.SandboxMailer
+import moneystack.external.{SandboxMailer, SandboxNotifications}
 import moneystack.http.{AuthRoutes, HealthRoutes, Principal}
 import moneystack.platform.JsonHelper
+import moneystack.portfolio.PortfolioModule
 import moneystack.service.PasswordResetService
 
 import com.augustnagro.magnum.magzio.TransactorZIO
@@ -26,7 +28,9 @@ object TestApp {
     LedgerConfig(CurrencyCode.USD)
   )
 
-  type Env = TransactorZIO & SandboxMailer & HealthRoutes.Draining & BudgetModule & Routes[Any, Response]
+  type Env = TransactorZIO & SandboxMailer & SandboxNotifications & HealthRoutes.Draining & AccountingModule & PortfolioModule &
+    BudgetModule &
+    Routes[Any, Response]
 
   /** A fresh database and app per test. */
   val layer: TaskLayer[Env] =
@@ -45,7 +49,8 @@ object TestApp {
       AuthRoutes.layer,
       HealthRoutes.draining,
       HealthRoutes.layer,
-      BudgetModule.layer,
+      App.modules,
+      App.rootParts,
       ZLayer(App.routes)
     )
 
@@ -64,7 +69,8 @@ object TestApp {
     send(withToken(Request(method = method, url = URL.decode(path).toOption.get, body = Body.fromString(JsonHelper.print(body))), token))
 
   def get(path: String, token: Option[String] = None): RIO[Routes[Any, Response], Answer] =
-    send(withToken(Request.get(path), token))
+    // URL.decode, not Request.get(path): that one would take a query string as part of the path
+    send(withToken(Request.get(URL.decode(path).toOption.get), token))
 
   private def withToken(req: Request, token: Option[String]): Request =
     token.fold(req)(t => req.addHeader(Header.Authorization.Bearer(t)))

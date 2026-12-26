@@ -2,7 +2,7 @@ package moneystack.db
 
 import moneystack.domain.*
 import moneystack.platform.CoreCodecs.given
-import moneystack.platform.LogContext
+import moneystack.platform.{Db, LogContext}
 
 import com.augustnagro.magnum.*
 import com.augustnagro.magnum.magzio.TransactorZIO
@@ -30,6 +30,15 @@ final class AuditLog(xa: TransactorZIO) {
         ZIO.logErrorCause("Audit event not saved", cause) @@ LogContext.kv("action" -> action, "requestId" -> requestId)
       )
   }
+
+  /** The newest events first, about `subject` when given. */
+  def recent(subject: Option[UserId], limit: Int): UIO[List[AuditLog.Event]] = {
+    val about: Frag = subject.fold(sql"")(s => sql"WHERE subject_id = $s")
+    Db.connect(xa)(
+      sql"""SELECT id, at, action, actor_id, subject_id, request_id, forwarded_for, detail FROM audit_events
+            $about ORDER BY id DESC LIMIT $limit""".query[AuditLog.Event].run().toList
+    )
+  }
 }
 
 object AuditLog {
@@ -43,6 +52,18 @@ object AuditLog {
   val PasswordReset          = "password.reset"
   val PasswordResetRefused   = "password.reset_refused"
   val TokensRevoked          = "tokens.revoked"
+  val RoleChanged            = "role.changed"
+
+  final case class Event(
+      id: Long,
+      at: java.time.Instant,
+      action: String,
+      actorId: Option[UserId],
+      subjectId: Option[UserId],
+      requestId: Option[String],
+      forwardedFor: Option[String],
+      detail: Option[String]
+  ) derives DbCodec
 
   /**
    * Where a request came from. `forwardedFor` is the `X-Forwarded-For` header as received: it names the real client
